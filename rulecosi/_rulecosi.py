@@ -13,10 +13,10 @@ The module structure is the following:
 
 """
 
-# Authors: Josue Obregon <jobregon@khu.ac.kr>
+# Authors: Josue Obregon <jobregon@seoultech.ac.kr>
 #
 #
-# License: TBD
+# License: MIT
 
 import copy
 import time
@@ -45,6 +45,7 @@ from sklearn.ensemble import GradientBoostingRegressor
 from rulecosi.rules import Rule, RuleSet
 from .rule_extraction import RuleExtractorFactory
 from .rule_heuristics import RuleHeuristics
+from .rule_heuristics_prob import RuleHeuristicsProb
 
 
 def _ensemble_type(ensemble):
@@ -122,6 +123,7 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
                  float_threshold=-1e-6,
                  column_names=None,
                  random_state=None,
+                 algorithm = 'rulecosi+',
                  verbose=0):
         self.base_ensemble = base_ensemble
         self.n_estimators = n_estimators
@@ -132,6 +134,7 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
         self.float_threshold = float_threshold
         self.column_names = column_names
         self.random_state = random_state
+        self.algorithm = algorithm
         self.verbose = verbose
 
     def _more_tags(self):
@@ -428,6 +431,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                  metric='f1',
                  rule_order='supp',
                  sort_by_class=None,
+                 algorithm='rulecosi+',
                  float_threshold=1e-6,
                  column_names=None,
                  random_state=None,
@@ -441,6 +445,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                          metric=metric,
                          float_threshold=float_threshold,
                          column_names=column_names,
+                         algorithm=algorithm,
                          random_state=random_state,
                          verbose=verbose
                          )
@@ -579,13 +584,35 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
         # We create the heuristics object which will compute all the
         # heuristics related measures
-        self._rule_heuristics = RuleHeuristics(X=self.X_, y=self.y_,
-                                               classes_=self.classes_,
-                                               condition_map=
-                                               self._global_condition_map,
-                                               cov_threshold=self.cov_threshold,
-                                               conf_threshold=
-                                               self.conf_threshold)
+        if self.algorithm == 'rulecosi+':
+            if self.verbose > 0:
+                print(f'Algorithm RuleCOSI+ selected.')
+            self._rule_heuristics = RuleHeuristics(X=self.X_, y=self.y_,
+                                                   classes_=self.classes_,
+                                                   condition_map=
+                                                   self._global_condition_map,
+                                                   cov_threshold=self.cov_threshold,
+                                                   conf_threshold=
+                                                   self.conf_threshold)
+        elif self.algorithm == 'rulecosiprob':
+            if self.verbose > 0:
+                print(f'Algorithm RuleCOSIProb selected.')
+            self._rule_heuristics = RuleHeuristicsProb(X=self.X_, y=self.y_,
+                                                   classes_=self.classes_,
+                                                   condition_map=
+                                                   self._global_condition_map,
+                                                   cov_threshold=self.cov_threshold,
+                                                   conf_threshold=
+                                                   self.conf_threshold)
+        else:
+            print(f'Unknown parameter algorithm. Using default algorithm RuleCOSI+.')
+            self._rule_heuristics = RuleHeuristics(X=self.X_, y=self.y_,
+                                                   classes_=self.classes_,
+                                                   condition_map=
+                                                   self._global_condition_map,
+                                                   cov_threshold=self.cov_threshold,
+                                                   conf_threshold=
+                                                   self.conf_threshold)
         if self.verbose > 0:
             print(f'Initializing sets and computing condition map...')
         self._initialize_sets()

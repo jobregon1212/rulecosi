@@ -68,3 +68,7 @@ target/
 
 # Experiments
 experiments/
+
+# Idea and vs code
+.idea/
+.vscode/

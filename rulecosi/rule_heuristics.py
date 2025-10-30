@@ -15,11 +15,11 @@ class RuleHeuristics:
     For fast computation we use arrays of bits. At the beginning, an N-size
     bitarray for each condition is computed, with N=n_samples. This array
     contains 1 if the record was satisfied by the condition and 0 otherwise.
-    When a combination is performed, this bitarray are combined using the
-    intersection set operation to find out how many  records are covered by the
+    When a combination is performed, these bitarrays are combined using the
+    intersection set operation to find out how many records are covered by the
     new rule (which is a combination of conditions). Additionally, there are two
-    extra bitarrays, one covering each of the classes (right now it jus support
-    binary class). The cardinality of all these bitarrays are used to compute
+    extra bitarrays, one covering each of the classes .
+    The cardinality of all these bitarrays are used to compute
     the coverage and confidence of the rules very fast.
 
      Parameters

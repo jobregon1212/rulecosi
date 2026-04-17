@@ -1,393 +1,467 @@
-""" Class used for  for measuring the heuristics of the rules
+"""
+Probabilistic heuristics for RuleCOSI.
 
+- RuleHeuristicsProb: your existing Beta-based lower-bound/mean (kept for backwards compatibility).
+- RuleHeuristicsProbAtomic: NEW fast merge-time heuristics:
+    * No popcount during merging (unless a candidate passes thresholds).
+    * Uses atomic per-condition evidence (Naive Bayes-style) to compute class_dist/conf for merged rules.
+    * Supports multiclass.
+    * Still compatible with downstream sequential-covering because we can materialize cov_set bitmasks
+      ONLY for candidates that survive thresholds.
 """
 
-import operator
+from __future__ import annotations
+
+import math
+from typing import Dict, FrozenSet, Iterable, Optional
+
 import numpy as np
+from scipy.stats import beta as beta_dist
 
-from functools import reduce
-from .bitarray_backend import PythonIntArray, BitArray
-
-
-class RuleHeuristicsProb:
-    """ This class controls the computation of heuristics of the rules.
-
-    For fast computation we use arrays of bits. At the beginning, an N-size
-    bitarray for each condition is computed, with N=n_samples. This array
-    contains 1 if the record was satisfied by the condition and 0 otherwise.
-    When a combination is performed, these bitarrays are combined using the
-    intersection set operation to find out how many records are covered by the
-    new rule (which is a combination of conditions). Additionally, there are two
-    extra bitarrays, one covering each of the classes .
-    The cardinality of all these bitarrays are used to compute
-    the coverage and confidence of the rules very fast.
-
-     Parameters
-    ----------
-
-     X : array-like, shape (n_samples, n_features)
-        The training input samples.
-
-    y : array-like, shape (n_samples,)
-        The target values. An array of int.
-
-    condition_map: dictionary of <condition_id, Condition>, default=None
-        Dictionary of Conditions extracted from all the ensembles. condition_id
-        is an integer uniquely identifying the Condition.
-
-    classes : ndarray, shape (n_classes,)
-        The classes seen in the ensemble fit method.
-
-    cov_threshold: float, default=0.0
-        Coverage threshold of a rule to be considered for further combinations.
-        (beta in the paper)The greater the value the more rules are discarded.
-        Default value is 0.0, which it only discards rules with null coverage.
-
-    conf_threshold: float, default=0.5
-        Confidence or rule accuracy threshold of a rule to be considered for
-        further combinations (alpha in the paper). The greater the value, the
-        more rules are discarded. Rules with high confidence are accurate rules.
-        Default value is 0.5, which represents rules with higher than random
-        guessing accuracy.
-
-    bitarray_backend: string, default='python-int'
-        Backend library used for the handling array of bits for heuristics
-        computations.
+from .rule_heuristics import RuleHeuristics
 
 
-
+# ---------------------------------------------------------------------
+# NEW: Atomic / Naive-Bayes-style merging (fast) + multiclass
+# ---------------------------------------------------------------------
+class RuleHeuristicsProb(RuleHeuristics):
+    """
+    Fast merge-time heuristics:
+    - Precompute per-condition log P(cond | y=k) once.
+    - For a rule, store nb_evidence[k] = sum_{cond in A} log P(cond | y=k).
+    - For merged rule (union of conditions), combine evidence additively and compute posterior via softmax.
+    - Avoid popcount during merge evaluation:
+        * Use an approximate cov_count (independence on parent coverages) for thresholding.
+        * Only if a candidate survives thresholds, materialize cov_set via bitset AND (NO popcount).
+    - Supports multiclass.
+    - Optional leaf-informed Dirichlet smoothing for “class_dist” when recomputing from counts (pruning stage).
+      (This is NOT “calibration”; it’s just conjugate smoothing.)
     """
 
-    def __init__(self, X, y, classes_, condition_map,
-                 cov_threshold=0.0, conf_threshold=0.5,
-                 bitarray_backend='python-int'):
-        self.X = X
-        self.y = y
-        self.classes_ = classes_
-        self.n_classes = len(classes_)
-        self.condition_map = condition_map
-        self.cov_threshold = cov_threshold
-        self.conf_threshold = conf_threshold
+    def __init__(self, *args,
+                 nb_alpha: float = 1.0,
+                 eps: float = 1e-12,
+                 tau: float = 0.0,
+                 tau_max: float = 0.0,
+                 mix_n0: float = 50.0,
+                 mix_weight: str = "rational",
+                 **kwargs):
+        super().__init__(*args, **kwargs)
+        self.nb_alpha = float(nb_alpha)
+        self.eps = float(eps)
+        self.tau = float(tau)
+        self.tau_max = float(tau_max)
+        self.mix_n0 = float(mix_n0)
+        self.mix_weight = str(mix_weight)
 
-        if bitarray_backend == 'python-int':
-            self.bitarray_ = PythonIntArray(X.shape[0], classes_)
-        else:
-            self.bitarray_ = BitArray(X.shape[0], classes_)
+        self._log_prior: Optional[np.ndarray] = None                    # shape (K,)
+        self._log_p_cond_given_y: Dict[int, np.ndarray] = {}            # cond_id -> (K,)
+        self._class_counts: Optional[np.ndarray] = None                 # shape (K,)
+        self._N: Optional[int] = None
 
-        self.training_bit_sets = None
-        self._cond_cov_dict = None
+        self.fast_pessimistic_error = True #bool(kwargs.pop("fast_pessimistic_error", True))
+        self._log_p_cond = {}  # cond_id -> log P(cond=1)
 
-        self.training_heuristics_dict = None
 
-        self.ones = self.bitarray_.generate_ones()
-        self.zeros = self.bitarray_.generate_zeros()
 
-    def get_conditions_heuristics(self, conditions,
-                                  not_cov_mask=None,
-                                  naive_indp=True):
-        """ Compute the heuristics of the combination of conditions using the
-        bitsets  of each condition from the training set. An intersection
-        operation is made and the cardinality of the resultant set is used
-        for computing the heuristics
+    @staticmethod
+    def _softmax(logits: np.ndarray) -> np.ndarray:
+        z = logits - np.max(logits)
+        expz = np.exp(z)
+        s = np.sum(expz)
+        if s <= 0:
+            # fallback uniform
+            return np.ones_like(expz) / expz.size
+        return expz / s
 
-        :param conditions: set of conditions' id
-
-        :param not_cov_mask: if different than None, mask out the records that
-         are already covered from the training set. Default is None.
-
-        :return: a dictionary with the following keys and form
-                - cov_set : array of bitsets representing the coverage by class
-                  and total coverage
-                - cov: the coverage of the conditions
-                - conf: array of the confidence values of the conditions by
-                  class
-                - supp: array of the support values of the conditions by class
+    def _mix_lambda(self, cov_count: float) -> float:
         """
-        empty_list = [0.0] * self.n_classes
-        heuristics_dict = {'cov_set': [self.zeros] * (self.n_classes + 1),
-                           'cov': 0.0,
-                           'cov_count': 0.0,
-                           'class_cov_count': empty_list,
-                           'conf': empty_list,
-                           'supp': empty_list}
-        if len(conditions) == 0:
-            return self.get_training_heuristics_dict(
-                not_cov_mask=not_cov_mask), not_cov_mask
+        Weight for NB posterior in the hybrid:
+          post = lam * post_nb + (1-lam) * post_smooth
 
-        # if naive_indp:
+        lam increases with cov_count, so small-support rules rely more on smoothing.
+        """
+        n0 = float(self.mix_n0)
+        if n0 <= 0:
+            return 1.0  # pure NB
 
-        b_array_conds = [reduce(operator.and_,
-                                [self._cond_cov_dict[i][cond[0]] for cond in
-                                 conditions])
-                         for i in range(self.n_classes)]
+        if self.mix_weight == "exp":
+            lam = 1.0 - math.exp(-cov_count / max(n0, self.eps))
+        else:
+            # default: "rational"
+            lam = cov_count / (cov_count + n0)
 
-        b_array_conds.append(reduce(operator.or_, [i for i in b_array_conds]))
+        # clamp
+        if lam < 0.0:
+            lam = 0.0
+        elif lam > 1.0:
+            lam = 1.0
+        return float(lam)
 
-        cov_count = self.bitarray_.get_number_ones(b_array_conds[-1])
+    def initialize_sets(self, float_feats=None, cat_feats=None):
+        super().initialize_sets()
+        self._init_nb_tables()
 
-        if cov_count == 0:
-            return heuristics_dict, not_cov_mask
+    def _init_nb_tables(self):
+        """
+        Build:
+        - log_prior[k]
+        - log_p_cond_given_y[cond_id][k] = log( (count(cond & y=k) + alpha) / (count(y=k) + 2*alpha) )
+        We only model P(cond=1 | y), since rule antecedents are presence constraints.
+        """
+        K = self.n_classes
+        N = self.X.shape[0]
+        self._N = int(N)
 
-        class_cov_count = [self.bitarray_.get_number_ones(b_array_conds[i]) for
-                           i in
-                           range(self.n_classes)]
-        coverage = cov_count / self.X.shape[0]
-        heuristics_dict['cov_set'] = b_array_conds
-        heuristics_dict['cov'] = coverage
-        heuristics_dict['cov_count'] = cov_count
-        heuristics_dict['class_cov_count'] = class_cov_count
-        heuristics_dict['conf'] = [class_count / cov_count for class_count in
-                                   class_cov_count]
-        heuristics_dict['supp'] = [class_count / self.X.shape[0] for class_count
-                                   in class_cov_count]
+        # class counts
+        class_counts = np.zeros(K, dtype=float)
+        for k in range(K):
+            class_counts[k] = float(self.bitarray_.get_number_ones(self.training_bit_sets[k]))
+        self._class_counts = class_counts
 
-        return heuristics_dict, not_cov_mask
+        # symmetric Dirichlet prior for class prior
+        alpha0 = self.nb_alpha
+        prior = (class_counts + alpha0) / (class_counts.sum() + K * alpha0)
+        prior = np.clip(prior, self.eps, 1.0)
+        self._log_prior = np.log(prior)
+
+        # per-condition tables
+        self._log_p_cond_given_y = {}
+
+        self._log_p_cond = {}
+        for cond_id in self.condition_map.keys():
+            arr = np.zeros(K, dtype=float)
+            n_cond_total = 0.0
+
+            for k in range(K):
+                n_y = class_counts[k]
+                n_cond_y = float(self.bitarray_.get_number_ones(self._cond_cov_dict[k][cond_id]))
+                n_cond_total += n_cond_y
+
+                p = (n_cond_y + self.nb_alpha) / (n_y + 2.0 * self.nb_alpha)
+                p = min(max(p, self.eps), 1.0)
+                arr[k] = math.log(p)
+
+            self._log_p_cond_given_y[int(cond_id)] = arr
+
+            # marginal P(cond=1) with the SAME smoothing idea (avoids log(0))
+            p_marg = (n_cond_total + self.nb_alpha) / (N + 2.0 * self.nb_alpha)
+            p_marg = min(max(p_marg, self.eps), 1.0)
+            self._log_p_cond[int(cond_id)] = math.log(p_marg)
+
+
+        # for cond_id in self.condition_map.keys():
+        #     arr = np.zeros(K, dtype=float)
+        #     for k in range(K):
+        #         n_y = class_counts[k]
+        #         n_cond_y = float(self.bitarray_.get_number_ones(self._cond_cov_dict[k][cond_id]))
+        #         p = (n_cond_y + self.nb_alpha) / (n_y + 2.0 * self.nb_alpha)
+        #         p = min(max(p, self.eps), 1.0)
+        #         arr[k] = math.log(p)
+        #     self._log_p_cond_given_y[int(cond_id)] = arr
+
+    def _get_log_p_cond_given_y(self, cond_id: int) -> np.ndarray:
+        cond_id = int(cond_id)
+        v = self._log_p_cond_given_y.get(cond_id, None)
+        if v is not None:
+            return v
+
+        K = self.n_classes
+        if self._class_counts is None:
+            # safety fallback
+            self._class_counts = np.zeros(K, dtype=float)
+            for k in range(K):
+                self._class_counts[k] = float(self.bitarray_.get_number_ones(self.training_bit_sets[k]))
+
+        arr = np.zeros(K, dtype=float)
+        for k in range(K):
+            n_y = float(self._class_counts[k])
+            n_cond_y = float(self.bitarray_.get_number_ones(self._cond_cov_dict[k][cond_id]))
+            p = (n_cond_y + self.nb_alpha) / (n_y + 2.0 * self.nb_alpha)
+            p = min(max(p, self.eps), 1.0)
+            arr[k] = math.log(p)
+
+        self._log_p_cond_given_y[cond_id] = arr
+        return arr
+
+    def _sum_log_p_cond_given_y(self, cond_ids: Iterable[int]) -> np.ndarray:
+        K = self.n_classes
+        s = np.zeros(K, dtype=float)
+        for cid in cond_ids:
+            s += self._get_log_p_cond_given_y(int(cid))
+        return s
+
+    def estimate_conditions_heuristics(self, conditions, not_cov_mask=None, rule=None):
+        """
+        FAST approximate heuristics for inner loops:
+        - No bitset AND
+        - No popcount
+        - Uses:
+            * NB posterior for class distribution
+            * independence product of marginal P(cond) for cov_count
+        Returns a dict with at least:
+            cov_count, class_cov_count
+        """
+        K = self.n_classes
+        N = float(self._N if self._N is not None else self.X.shape[0])
+
+        # conditions are tuples like (cond_id, Condition)
+        cond_ids = [int(c[0]) if not isinstance(c, int) else int(c) for c in conditions]
+
+        if len(cond_ids) == 0:
+            # not typically needed for your simplify loop (handled upstream),
+            # but keep something safe.
+            d = self.create_empty_heuristics_dict()
+            d["cov_count"] = N if not_cov_mask is None else float(np.sum(not_cov_mask))
+            # fallback to prior
+            post = np.exp(self._log_prior - np.max(self._log_prior))
+            post = post / max(np.sum(post), self.eps)
+            d["class_cov_count"] = (post * d["cov_count"]).tolist()
+            d["class_dist"] = post.tolist()
+            # d["conf"] = d["class_dist"]
+            d["conf"] = post.tolist()
+            return d
+
+        # NB posterior (same as you already do)
+        evidence = self._sum_log_p_cond_given_y(cond_ids)
+        logits = self._log_prior + evidence
+        post = self._softmax(logits)
+
+        # approximate coverage probability via independence on marginals
+        log_cov = 0.0
+        for cid in cond_ids:
+            log_cov += self._log_p_cond.get(cid, math.log(self.eps))
+
+        cov_prob = math.exp(log_cov)
+        cov_count = cov_prob * N
+
+        # if pruning mask is provided, scale by remaining fraction (cheap)
+        if not_cov_mask is not None:
+            rem = float(np.sum(not_cov_mask))
+            cov_count *= (rem / max(N, 1.0))
+
+        d = self.create_empty_heuristics_dict()
+        d["cov_count"] = float(cov_count)
+        d["class_cov_count"] = (post * cov_count).tolist()
+        d["class_dist"] = post.tolist()
+        # d["conf"] = d["class_dist"]
+        # conf[k] approximated by posterior P(y=k|A)
+        d["conf"] = post.tolist()
+        d["conf_lb"] = None
+        return d
+
+
+    def _leaf_informed_posterior_mean(self, counts: np.ndarray, rule) -> np.ndarray:
+        """
+        Dirichlet posterior mean with prior from rule.local_class_dist, strength tau.
+        If no local prior is available, uses symmetric prior.
+        """
+        K = self.n_classes
+        counts = counts.astype(float)
+        cov_count = float(counts.sum())
+
+        if self.tau <= 0:
+            # no smoothing
+            if cov_count <= 0:
+                return np.ones(K) / K
+            return counts / cov_count
+
+        # tau_eff: optionally cap and/or scale by cov_count
+        tau_eff = self.tau
+        if self.tau_max and self.tau_max > 0:
+            tau_eff = min(tau_eff, self.tau_max)
+        tau_eff = min(tau_eff, cov_count)
+
+        if rule is not None and getattr(rule, "local_class_dist", None) is not None:
+            prior_p = np.array(rule.local_class_dist, dtype=float).reshape((K,))
+            prior_p = prior_p / max(prior_p.sum(), self.eps)
+        else:
+            prior_p = np.ones(K, dtype=float) / K
+
+        alpha = tau_eff * prior_p + self.eps
+        post = counts + alpha
+        post = post / max(post.sum(), self.eps)
+        return post
+
+    def get_conditions_heuristics(self, conditions,not_cov_mask=None, rule=None):
+        """
+        Exact cov_set + counts (once per rule when recompute=True is used), but class_dist/conf
+        are computed using atomic NB posterior OR leaf-informed Dirichlet smoothing on counts
+        (depending on whether rule is available).
+        """
+        d,not_cov_mask = super().get_conditions_heuristics(conditions,not_cov_mask=not_cov_mask)
+
+        cond_ids = frozenset([int(c[0]) for c in conditions])
+        d["cond_ids"] = cond_ids
+
+        # store NB evidence so merge can be O(K) + O(|overlap|)
+        evidence = self._sum_log_p_cond_given_y(cond_ids)
+        d["nb_evidence"] = evidence
+
+        if d["cov_count"] == 0:
+            d["class_dist"] = None
+            d["conf_lb"] = None
+            return d, not_cov_mask
+
+        # Build posterior distribution for this rule:
+        # Option A: pure NB posterior from atomic evidence (recommended for your “atomic merge” idea)
+        logits = self._log_prior + evidence
+        post_nb = self._softmax(logits)
+
+        counts = np.array(d["class_cov_count"], dtype=float)
+        post_smooth = self._leaf_informed_posterior_mean(counts, rule=rule)
+
+        # Hybrid: NB for large-support rules, smoothing for small-support rules
+        cov_count = float(d.get("cov_count", float(counts.sum())))
+        lam = self._mix_lambda(cov_count)
+
+        post = lam * post_nb + (1.0 - lam) * post_smooth
+
+        # numeric safety + renormalize
+        post = np.clip(post, self.eps, 1.0)
+        post = post / max(post.sum(), self.eps)
+
+        # (optional) keep for debugging/ablation logs
+        d["prob_mix_lambda"] = lam
+
+        d["class_dist"] = post.tolist()
+       # d["conf"] = d["class_dist"]
+        d["conf_lb"] = None
+        return d, not_cov_mask
 
     def compute_rule_heuristics(self, ruleset, not_cov_mask=None,
                                 sequential_covering=False, recompute=False):
-        """ Compute rule heuristics, but without the sequential_coverage
-        parameter, and without removing the rules that do not meet the
-        thresholds
+        """Override to pass the Rule object into get_conditions_heuristics during recomputation.
 
-        :param ruleset: RuleSet object representing a ruleset
-
-        :param not_cov_mask: if different than None, mask out the records that
-            are already covered from the training set. Default is None.
-
-        :param sequential_covering:If true, the covered examples covered by one
-            rule are removed. Additionally, if a rule does not meet the
-            threshold is discarded. If false, it just compute the heuristics
-            with all the records on the training set for all the rules. Default
-            is False
-
-        :param recompute: if true, the heuristics are recomputed and set
-            in the rule.
-
+        This ensures leaf-informed smoothing / priors (when enabled) can be used in the pruning stage
+        without changing the default behavior for other paths.
         """
-        # with this option, the heuristics are completely recomputed
-        # without any mask
         if recompute:
             for rule in ruleset:
-                heuristics_dict, _ = self.get_conditions_heuristics(
-                    rule.A)
+                heuristics_dict, _ = self.get_conditions_heuristics(rule.A, rule=rule)
                 rule.set_heuristics(heuristics_dict)
             return
+        return super().compute_rule_heuristics(
+            ruleset,
+            not_cov_mask=not_cov_mask,
+            sequential_covering=sequential_covering,
+            recompute=recompute,
+        )
 
-        if not_cov_mask is None:
-            not_cov_mask = self.ones
 
-        if sequential_covering:
-            accurate_rules = []
-            local_not_cov_samples = not_cov_mask
-            for rule in ruleset:
+    def combine_heuristics(self, heuristics_dict1, heuristics_dict2,
+                          cov_threshold: Optional[float] = None,
+                          conf_threshold: Optional[float] = None):
+        """
+        Fast merge-time combine:
+        - Compute union cond_ids and NB posterior without popcount.
+        - Approximate coverage using parent cov_counts (independence assumption).
+        - Early reject using thresholds BEFORE any bitset AND.
+        - If survives, materialize cov_set via AND (still NO popcount).
+        """
+        K = self.n_classes
+        N = float(self._N if self._N is not None else self.X.shape[0])
 
-                result, not_cov_samples_with_rule = self.rule_is_accurate(
-                    rule,
-                    local_not_cov_samples)
-                if result:
-                    accurate_rules.append(rule)
-                    local_not_cov_samples = not_cov_samples_with_rule
+        cids1: FrozenSet[int] = heuristics_dict1.get("cond_ids", frozenset())
+        cids2: FrozenSet[int] = heuristics_dict2.get("cond_ids", frozenset())
+        union_ids = cids1 | cids2
+        inter_ids = cids1 & cids2
 
-            ruleset.rules[:] = accurate_rules
-
+        # Combine evidence
+        e1 = heuristics_dict1.get("nb_evidence", np.zeros(K))
+        e2 = heuristics_dict2.get("nb_evidence", np.zeros(K))
+        if len(inter_ids) > 0:
+            e_inter = self._sum_log_p_cond_given_y(inter_ids)
         else:
-            for rule in ruleset:
-                self.set_rule_heuristics(rule, not_cov_mask)
+            e_inter = 0.0
+        evidence = e1 + e2 - e_inter
 
-    def _compute_training_bit_sets(self):
-        """ Compute the bitsets of the coverage for the prior class distribution
-         of the ensemble according to the training set
+        logits = self._log_prior + evidence
+        post = self._softmax(logits)
+        conf_max = float(np.max(post))
 
-        """
-        training_bit_set = [
-            self.bitarray_.get_array(self.y == self.classes_[i]) for
-            i in range(self.n_classes)]
-        training_bit_set.append(reduce(operator.or_,
-                                       training_bit_set))
+        # Approx coverage: (cov1 * cov2) / N (independence on parent rules)
+        # Approx coverage (kept for cheap "cov" metadata), but DO NOT use it for early rejection:
+        # (cov1 * cov2) / N assumes independence and can severely under-estimate overlap for correlated conditions.
+        n1 = float(heuristics_dict1.get("cov_count", 0.0))
+        n2 = float(heuristics_dict2.get("cov_count", 0.0))
+        cov_count_approx = (n1 * n2) / max(N, 1.0)
+        cov_approx = cov_count_approx / max(N, 1.0)
 
-        return training_bit_set
+        # Early reject (no bitset operations)
 
-    def _compute_condition_bit_sets(self):
-        """ Compute the bitsets of the coverage of every condition contained in
-        the ensemble according to the training set
+       # Use an upper bound on overlap coverage: overlap_count <= min(n1, n2)
+       # So overlap_coverage <= min(n1, n2) / N
+        cov_upper = min(n1, n2) / max(N, 1.0)
+        # if cov_threshold is not None and cov_approx < float(cov_threshold):
+        if cov_threshold is not None and cov_upper < float(cov_threshold):
+            d = self.create_empty_heuristics_dict()
+            d["cond_ids"] = union_ids
+            d["nb_evidence"] = evidence
+            d["class_dist"] = None
+            d["conf_lb"] = None
+            return d
 
-        """
-        # empty sets for each condition coverage class
-        cond_cov_dict = [{} for _ in range(self.n_classes + 1)]
-        for cond_id, cond in self.condition_map.items():
-            # compute bitarray for the covered records in X_ by condition cond
-            cond_coverage_bitarray = self.bitarray_.get_array(
-                cond.satisfies_array(self.X))
-            # create the entries in the dictionary
-            for i in range(self.n_classes):
-                cond_cov_dict[i][cond_id] = cond_coverage_bitarray & \
-                                            self.training_bit_sets[i]
-            cond_cov_dict[-1][cond_id] = cond_coverage_bitarray
-        return cond_cov_dict
+        if conf_threshold is not None and conf_max < float(conf_threshold):
+            d = self.create_empty_heuristics_dict()
+            d["cond_ids"] = union_ids
+            d["nb_evidence"] = evidence
+            d["class_dist"] = None
+            d["conf_lb"] = None
+            return d
 
-    def initialize_sets(self):
-        """ Initialize the sets that are going to be used during the combination
-        and simplification process This includes the bitsets for the training
-        data as well as the bitsets for each of the conditions
-        """
-        self.training_bit_sets = self._compute_training_bit_sets()
-        self._cond_cov_dict = self._compute_condition_bit_sets()
+        # Survived thresholds => now materialize cov_set (still no popcount)
+        # We DO popcount for survivors only. This keeps speed (few survivors) while aligning with RC+ behavior.
+        cov_set1 = heuristics_dict1.get("cov_set", None)
+        cov_set2 = heuristics_dict2.get("cov_set", None)
+        cov_set = None
+        if cov_set1 is not None and cov_set2 is not None:
+            cov_set = [None for _ in range(K + 1)]
+            for i in range(K + 1):
+                cov_set[i] = cov_set1[i] & cov_set2[i]
 
-    def rule_is_accurate(self, rule, not_cov_samples):
-        """ Determine if a rule meet the coverage and confidence thresholds
+        # Build heuristics dict. Prefer exact popcounts when cov_set exists.
+        d = self.create_empty_heuristics_dict()
+        d["cond_ids"] = union_ids
+        d["nb_evidence"] = evidence
+        d["cov_set"] = cov_set
 
-        :param rule: a Rule object
+        # # approximate counts
+        # class_cov = (post * cov_count_approx).tolist()
+        # d["class_cov_count"] = class_cov
+        # d["cov_count"] = float(cov_count_approx)
+        # d["cov"] = float(cov_approx)
+        #
+        # # support approx
+        # d["supp"] = (np.array(class_cov, dtype=float) / max(N, 1.0)).tolist()
+        #
+        # # confidence distribution
+        # d["class_dist"] = post.tolist()
+        # d["conf"] = d["class_dist"]
 
-        :param not_cov_samples:  mask out the records that are already
-            covered from the training set.
+        if cov_set is not None:
+            cov_count = float(self.bitarray_.get_number_ones(cov_set[-1]))
+            if cov_count <= 0:
+                d["class_dist"] = None
+                d["conf_lb"] = None
+                return d
 
-        :return: boolean indicating if the rule satisfy the thresholds
-        """
-        if self.bitarray_.get_number_ones(not_cov_samples) == 0:
-            return False, not_cov_samples
-
-        local_not_cov_samples = self.set_rule_heuristics(rule,
-                                                         not_cov_samples)
-
-        if rule.conf > self.conf_threshold and rule.cov > self.cov_threshold:
-            return True, local_not_cov_samples
+            class_cov_count = [float(self.bitarray_.get_number_ones(cov_set[i])) for i in range(K)]
+            d["cov_count"] = cov_count
+            d["class_cov_count"] = class_cov_count
+            d["cov"] = cov_count / max(N, 1.0)
+            d["supp"] = (np.array(class_cov_count, dtype=float) / max(N, 1.0)).tolist()
+            d["conf"] = (np.array(class_cov_count, dtype=float) / max(cov_count, 1.0)).tolist()
         else:
-            return False, not_cov_samples
+            # Fallback: keep approximate counts when we cannot materialize cov_set
+            class_cov = (post * cov_count_approx).tolist()
+            d["class_cov_count"] = class_cov
+            d["cov_count"] = float(cov_count_approx)
+            d["cov"] = float(cov_approx)
+            d["supp"] = (np.array(class_cov, dtype=float) / max(N, 1.0)).tolist()
+            d["conf"] = post.tolist()
 
-    def create_empty_heuristics_dict(self):
-        """ Create an empty dictionary for the heuristics to be computed.
-
-        :return: a dictionary with the heuristics to be computed and populated
-        """
-        empty_list = [0.0] * self.n_classes
-        return {'cov_set': [self.zeros] * (self.n_classes + 1),
-                'cov': 0.0,
-                'cov_count': 0.0,
-                'class_cov_count': empty_list,
-                'conf': empty_list,
-                'supp': empty_list}
-
-    def get_training_heuristics_dict(self, not_cov_mask=None):
-        """ Create a dictionary with the values of the training heuristics.
-        In other words, the heuristics of an empty rule.
-
-        :return: a dictionary with the heuristics to be computed and populated
-        """
-        if self.training_heuristics_dict is None:
-            cov_count = self.bitarray_.get_number_ones(
-                self.training_bit_sets[-1])
-            class_cov_count = [
-                self.bitarray_.get_number_ones(self.training_bit_sets[i]) for i
-                in
-                range(self.n_classes)]
-            coverage = cov_count / self.X.shape[0]
-            train_heur_dict = {'cov_set': self.training_bit_sets,
-                               'cov': coverage,
-                               'cov_count': cov_count,
-                               'class_cov_count': class_cov_count,
-                               'conf': [class_count / cov_count for class_count
-                                        in
-                                        class_cov_count],
-                               'supp': [class_count / self.X.shape[0] for
-                                        class_count
-                                        in class_cov_count]}
-            self.training_heuristics_dict = train_heur_dict
-        if not_cov_mask is None:
-            return self.training_heuristics_dict
-        else:
-            if self.bitarray_.get_number_ones(not_cov_mask) == 0:
-                empty_list = [0.0] * self.n_classes
-                return {'cov_set': [self.zeros] * (self.n_classes + 1),
-                        'cov': 0.0,
-                        'cov_count': 0.0,
-                        'class_cov_count': empty_list,
-                        'conf': empty_list,
-                        'supp': empty_list}
-            masked_training_heuristics = [b_array_measure & not_cov_mask for
-                                          b_array_measure in
-                                          self.training_bit_sets]
-            cov_count = self.bitarray_.get_number_ones(
-                masked_training_heuristics[-1])
-            class_cov_count = [
-                self.bitarray_.get_number_ones(masked_training_heuristics[i])
-                for i in
-                range(self.n_classes)]
-            coverage = cov_count / self.X.shape[0]
-
-            return {'cov_set': masked_training_heuristics,
-                    'cov': coverage,
-                    'cov_count': cov_count,
-                    'class_cov_count': class_cov_count,
-                    'conf': [class_count / cov_count for class_count
-                             in
-                             class_cov_count],
-                    'supp': [class_count / self.X.shape[0] for
-                             class_count
-                             in class_cov_count]}
-
-    def combine_heuristics(self, heuristics1, heuristics2):
-        cov_set = [self.zeros] * (self.n_classes + 1)
-        for i in range(self.n_classes + 1):
-            cov_set[i] = heuristics1['cov_set'][i] & heuristics2['cov_set'][i]
-        cov_count = self.bitarray_.get_number_ones(cov_set[-1])
-
-        class_cov_count = [self.bitarray_.get_number_ones(cov_set[i]) for i in
-                           range(self.n_classes)]
-
-        coverage = cov_count / self.X.shape[0]
-        if coverage == 0:
-            empty_list = [0.0] * self.n_classes
-            return {'cov_set': cov_set,
-                    'cov': 0.0,
-                    'cov_count': 0.0,
-                    'class_cov_count': class_cov_count,
-                    'conf': empty_list,
-                    'supp': empty_list}
-        return {'cov_set': cov_set,
-                'cov': coverage,
-                'cov_count': cov_count,
-                'class_cov_count': class_cov_count,
-                'conf': [class_count / cov_count for class_count
-                         in
-                         class_cov_count],
-                'supp': [class_count / self.X.shape[0] for
-                         class_count
-                         in class_cov_count]
-
-                }
-
-    def set_rule_heuristics(self, rule, mask):
-        """ Set the heuristics of the rule.
-
-        :param mask: mask used for computing the heuristics when some samples
-        are already covered
-        :param rule: rule which the heuristics are set
-
-        """
-
-        mask_cov_set = [cov_set & mask
-                        for cov_set in rule.heuristics_dict['cov_set']]
-
-        cov_count = self.bitarray_.get_number_ones(mask_cov_set[-1])
-
-        if cov_count == 0:
-            rule.conf = 0.0
-            rule.supp = 0.0
-            rule.cov = 0.0
-            return self.bitarray_.get_complement(mask_cov_set[-1],
-                                                 self.ones) & mask
-
-        else:
-            class_cov_count = [self.bitarray_.get_number_ones(mask_cov_set[i])
-                               for i in
-                               range(self.n_classes)]
-
-            coverage = cov_count / self.X.shape[0]
-
-            rule.conf = class_cov_count[rule.class_index] / cov_count
-            rule.supp = class_cov_count[rule.class_index] / self.X.shape[0]
-            rule.cov = coverage
-            rule.n_samples = np.array(class_cov_count)
-
-            return self.bitarray_.get_complement(mask_cov_set[-1],
-                                                 self.ones) & mask
+        # Always attach probabilistic class distribution for optional probabilistic inference.
+        d["class_dist"] = post.tolist()
+        d["conf_lb"] = None
+        return d

@@ -55,15 +55,16 @@ class BaseRuleExtractor(metaclass=ABCMeta):
     """
 
     def __init__(self, _ensemble, _column_names, classes_, X, y,
-                 float_threshold):
+                 eps, inference_mode="decision_list"):
         self._column_names = _column_names
         self.classes_ = classes_
         self._ensemble = _ensemble
         self.X = X
         self.y = y
-        self.float_threshold = float_threshold
+        self.eps = eps
         _, counts = np.unique(self.y, return_counts=True)
         self.class_ratio = counts.min() / counts.max()
+        self.inference_mode = inference_mode
 
     def get_tree_dict(self, base_tree, n_nodes=0):
         """ Create a dictionary with the information inside the base_tree
@@ -143,7 +144,7 @@ class BaseRuleExtractor(metaclass=ABCMeta):
                                                     node_index=0,
                                                     condition_map=condition_map,
                                                     condition_set=set())
-        return RuleSet(extracted_rules, condition_map, classes=self.classes_)
+        return RuleSet(extracted_rules, condition_map, classes=self.classes_, inference_mode=self.inference_mode)
 
     def recursive_extraction(self, tree_dict, tree_index=0, class_index=None,
                              node_index=0,
@@ -197,8 +198,8 @@ class BaseRuleExtractor(metaclass=ABCMeta):
 
             # -0 problem solution
             split_value = threshold[node_index]
-            if abs(split_value) < self.float_threshold:
-                split_value = copysign(self.float_threshold, split_value)
+            if abs(split_value) < self.eps:
+                split_value = copysign(self.eps, split_value)
                 # split_value=0
                 # print(split_value)
             new_condition_left = Condition(feature[node_index], op_left,
@@ -322,6 +323,7 @@ class DecisionTreeRuleExtractor(BaseRuleExtractor):
 
         return Rule(frozenset(condition_set), class_dist=class_dist,
                     ens_class_dist=class_dist,
+                    local_class_dist=class_dist,
                     logit_score=logit_score, y=y,
                     y_class_index=y_class_index,
                     n_samples=n_samples[node_index], classes=self.classes_,
@@ -412,6 +414,7 @@ class ClassifierRuleExtractor(BaseRuleExtractor):
 
         return Rule(frozenset(condition_set), class_dist=class_dist,
                     ens_class_dist=class_dist,
+                    local_class_dist=class_dist,
                     logit_score=logit_score, y=y,
                     y_class_index=y_class_index,
                     n_samples=n_samples[node_index], classes=self.classes_,
@@ -531,6 +534,7 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
         y = np.array([self.classes_[y_class_index]])
         return Rule(frozenset(condition_set), class_dist=class_dist,
                     ens_class_dist=class_dist,
+                    local_class_dist=class_dist,
                     logit_score=logit_score, y=y,
                     y_class_index=y_class_index,
                     n_samples=n_samples[node_index], classes=self.classes_,
@@ -603,7 +607,7 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
                     t_idx += 1
                 current_tree_ruleset = RuleSet(current_tree_rules,
                                                current_tree_condition_map,
-                                               classes=self.classes_)
+                                               classes=self.classes_, inference_mode=self.inference_mode)
                 global_condition_map.update(current_tree_ruleset.condition_map)
                 rulesets.append(current_tree_ruleset)
             return rulesets, global_condition_map
@@ -760,7 +764,7 @@ class LGBMClassifierExtractor(GBMClassifierRuleExtractor):
                     t_idx += 1
                 current_tree_ruleset = RuleSet(current_tree_rules,
                                                current_tree_condition_map,
-                                               classes=self.classes_)
+                                               classes=self.classes_, inference_mode=self.inference_mode)
                 global_condition_map.update(current_tree_ruleset.condition_map)
                 rulesets.append(current_tree_ruleset)
             return rulesets, global_condition_map
@@ -864,9 +868,9 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
     """
 
     def __init__(self, _ensemble, _column_names, classes_, X, y,
-                 float_threshold):
+                 eps, inference_mode="decision_list"):
         super().__init__(_ensemble, _column_names, classes_, X, y,
-                         float_threshold)
+                         eps, inference_mode=inference_mode)
         self._splits = None
         self._leaf_nodes = None
 
@@ -903,7 +907,7 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
                         original_ruleset.condition_map)
                 current_tree_ruleset = RuleSet(current_tree_rules,
                                                current_tree_condition_map,
-                                               classes=self.classes_)
+                                               classes=self.classes_, inference_mode=self.inference_mode)
                 global_condition_map.update(current_tree_ruleset.condition_map)
                 rulesets.append(current_tree_ruleset)
             return rulesets, global_condition_map
@@ -1002,7 +1006,7 @@ class RuleExtractorFactory:
     """
 
     def get_rule_extractor(base_ensemble, column_names, classes, X, y,
-                           float_threshold):
+                           eps=1e-6, inference_mode = "decision_list"):
         """
 
         :param base_ensemble: BaseEnsemble object, default = None
@@ -1030,22 +1034,22 @@ class RuleExtractorFactory:
         if isinstance(base_ensemble, (
                 AdaBoostClassifier, BaggingClassifier, RandomForestClassifier)):
             return ClassifierRuleExtractor(base_ensemble, column_names, classes,
-                                           X, y, float_threshold)
+                                           X, y, eps, inference_mode=inference_mode)
         elif isinstance(base_ensemble, GradientBoostingClassifier):
             return GBMClassifierRuleExtractor(base_ensemble, column_names,
-                                              classes, X, y, float_threshold)
+                                              classes, X, y, eps, inference_mode=inference_mode)
         elif str(
                 base_ensemble.__class__) == "<class 'xgboost.sklearn.XGBClassifier'>":
             return XGBClassifierExtractor(base_ensemble, column_names, classes,
-                                          X, y, float_threshold)
+                                          X, y, eps, inference_mode=inference_mode)
         elif str(
                 base_ensemble.__class__) == "<class 'lightgbm.sklearn.LGBMClassifier'>":
             return LGBMClassifierExtractor(base_ensemble, column_names, classes,
-                                           X, y, float_threshold)
+                                           X, y, eps, inference_mode=inference_mode)
         elif str(
                 base_ensemble.__class__) == "<class 'catboost.core.CatBoostClassifier'>":
             return CatBoostClassifierExtractor(base_ensemble, column_names,
-                                               classes, X, y, float_threshold)
+                                               classes, X, y, eps, inference_mode=inference_mode)
         elif isinstance(base_ensemble, DecisionTreeClassifier):
             return DecisionTreeRuleExtractor(base_ensemble, column_names,
-                                             classes, X, y, float_threshold)
+                                             classes, X, y, eps, inference_mode=inference_mode)

@@ -39,7 +39,7 @@ class RuleSet:
     """
 
     def __init__(self, rules=None, condition_map=None, ruleset=None,
-                 classes=None):
+                 classes=None, inference_mode = "decision_list"):
         if condition_map is None:
             condition_map = {}
         if rules is None:
@@ -66,6 +66,7 @@ class RuleSet:
         self.accuracy_score = 0
         self.roc_auc = 0
         self.class_type = None
+        self.inference_mode = inference_mode
 
         if isinstance(self.classes[0], str):
             long_idx = max(enumerate(self.classes), key=lambda x: len(x[1]))[0]
@@ -235,7 +236,8 @@ class RuleSet:
         :return: y_pred: array-like, shape (n_samples,)
             The predicted target values
         """
-        return np.ravel(self._predict(X)[0])
+        return np.ravel(self._predict(X, proba=False, inference_mode=self.inference_mode)[0])
+        #return np.ravel(self._predict(X)[0])
 
     def predict_proba(self, X):
         """ Make probability predictions for the input values in X.
@@ -247,9 +249,12 @@ class RuleSet:
             The class probabilities of the input samples.
 
          """
-        return self._predict(X, proba=True)[0]
+        return self._predict(X, proba=True, inference_mode=self.inference_mode)[0]
+        #return self._predict(X, proba=True)[0]
 
-    def _predict(self, X, proba=False):
+    #def _predict(self, X, proba=False):
+    def _predict(self, X, proba=False, inference_mode="decision_list"):
+
         """ Make predictions for the input values in X.
 
         :param X: X : array-like, shape (n_samples, n_features)
@@ -268,28 +273,77 @@ class RuleSet:
             The predicted target values or target probabilities
 
         """
+        if inference_mode == "decision_list":
+            if proba:
+                prediction = np.zeros(
+                    (X.shape[0], self.classes.shape[0]))
+            else:
+                prediction = np.zeros((X.shape[0], self.y_shape),
+                                      dtype=self.class_type)
+
+            covered_mask = np.zeros((X.shape[0],),
+                                    dtype=bool)  # records the records that are
+            # already covered by some rule
+            for i, rule in enumerate(self.rules):
+                r_pred, r_mask = rule.predict(X, proba=proba)
+                # update the covered_mask with the records covered by this rule
+                remaining_covered_mask = ~covered_mask & r_mask
+                # and then update the predictions of the remaining uncovered cases
+                # with the covered records of this rule
+                prediction[remaining_covered_mask] = r_pred[remaining_covered_mask]
+                covered_mask = covered_mask | r_mask
+                if covered_mask.sum() == X.shape[0]:
+                    break
+
+            return prediction, covered_mask
+        if inference_mode != "aggregate":
+            raise ValueError(f"Unknown inference_mode: {inference_mode}")
+
+            # --- aggregate mode ---
+        n = X.shape[0]
+        K = self.classes.shape[0]
+
+        # identify default rule (empty antecedent) if exists
+        default_rule = None
+        non_default_rules = []
+        for r in self.rules:
+            if len(r.A) == 0:
+                default_rule = r
+            else:
+                non_default_rules.append(r)
+
+        fired_any = np.zeros((n,), dtype=bool)
+
         if proba:
-            prediction = np.zeros(
-                (X.shape[0], self.classes.shape[0]))
-        else:
-            prediction = np.zeros((X.shape[0], self.y_shape),
-                                  dtype=self.class_type)
+            proba_sum = np.zeros((n, K), dtype=float)
+            for r in non_default_rules:
+                r_pred, r_mask = r.predict(X, proba=True)
+                if r_mask.any():
+                    proba_sum[r_mask] += r_pred[r_mask]
+                    fired_any[r_mask] = True
 
-        covered_mask = np.zeros((X.shape[0],),
-                                dtype=bool)  # records the records that are
-        # already covered by some rule
-        for i, rule in enumerate(self.rules):
-            r_pred, r_mask = rule.predict(X, proba=proba)
-            # update the covered_mask with the records covered by this rule
-            remaining_covered_mask = ~covered_mask & r_mask
-            # and then update the predictions of the remaining uncovered cases
-            # with the covered records of this rule
-            prediction[remaining_covered_mask] = r_pred[remaining_covered_mask]
-            covered_mask = covered_mask | r_mask
-            if covered_mask.sum() == X.shape[0]:
-                break
+            # if no rules fired: fall back to default if present else uniform
+            if default_rule is not None:
+                d_pred, _ = default_rule.predict(X, proba=True)
+                proba_sum[~fired_any] = d_pred[~fired_any]
+            else:
+                proba_sum[~fired_any] = 1.0 / K
 
-        return prediction, covered_mask
+            # normalize rows (since we’re summing distributions)
+            row_sums = proba_sum.sum(axis=1, keepdims=True)
+            row_sums[row_sums <= 0] = 1.0
+            proba_sum = proba_sum / row_sums
+            return proba_sum, (fired_any if default_rule is None else np.ones_like(fired_any, dtype=bool))
+
+        # class prediction from aggregate proba
+        proba_pred, covered = self._predict(X, proba=True, inference_mode="aggregate")
+        y_idx = np.argmax(proba_pred, axis=1)
+        y_hat = self.classes[y_idx]
+        # shape consistency with your existing y_shape handling
+        if self.y_shape == 1:
+            y_hat = y_hat.reshape((n, 1)).astype(self.class_type)
+        return y_hat, covered
+
 
     def print_rules(self, return_object=None, heuristics_digits=4,
                     condition_digits=3):
@@ -393,7 +447,7 @@ class Rule:
             self.classes = [0, 1]
         else:
             self.classes = list(classes)
-        self.n_classes = len(classes)
+        self.n_classes = len(self.classes)
         if class_dist is None:
             class_dist = np.array(
                 [1.0 / self.n_classes for _ in self.classes])
@@ -413,6 +467,7 @@ class Rule:
         self.cov = 0
         self.supp = 0
         self.conf = 0
+        self.conf_mean = 0
         self.weight = weight
         self.heuristics_dict = None
 
@@ -512,9 +567,20 @@ class Rule:
     def set_heuristics(self, heuristics_dict, update_dict=True):
         if update_dict:
             self.heuristics_dict = heuristics_dict
-        self.conf = heuristics_dict['conf'][self.class_index]
+
+        if 'class_dist' in heuristics_dict and heuristics_dict['class_dist'] is not None:
+            self.class_dist = np.array(heuristics_dict['class_dist']).reshape((len(self.classes),))
+
         self.supp = heuristics_dict['supp'][self.class_index]
         self.cov = heuristics_dict['cov']
+
+        # self.conf = heuristics_dict['conf'][self.class_index]
+        conf_mean = float(heuristics_dict['conf'][self.class_index])
+        self.conf_mean = conf_mean
+        if 'conf_lb' in heuristics_dict and heuristics_dict['conf_lb'] is not None:
+            self.conf = float(heuristics_dict['conf_lb'][self.class_index])
+        else:
+            self.conf = conf_mean
 
         if self.cov > 0:
             self.n_samples = np.array(heuristics_dict['class_cov_count'])

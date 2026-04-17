@@ -1,6 +1,6 @@
 from rulecosi.rules import RuleSet, Rule, Condition
 #from bitarray import bitarray
-
+import numpy as np
 
 def total_n_rules(list_of_rulesets):
     """ Returns the total number of rules inside each ruleset on a list of
@@ -57,4 +57,15 @@ def count_keys(dict_, key):
         count_keys(v, key) for v in dict_.values() if isinstance(v, dict))
 
 
-
+def normalize_probvec(p, eps=1e-12):
+    """
+    Normalize a vector into a probability distribution.
+    Works for binary or multiclass.
+    """
+    p = np.asarray(p, dtype=float)
+    p = np.clip(p, 0.0, np.inf)  # ensure non-negative
+    s = p.sum()
+    if (not np.isfinite(s)) or s <= eps:
+        # safe fallback: uniform
+        return np.ones_like(p) / len(p)
+    return p / s

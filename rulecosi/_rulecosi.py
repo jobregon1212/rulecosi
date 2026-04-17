@@ -47,6 +47,7 @@ from .rule_extraction import RuleExtractorFactory
 from .rule_heuristics import RuleHeuristics
 from .rule_heuristics_prob import RuleHeuristicsProb
 
+from .helpers import normalize_probvec
 
 def _ensemble_type(ensemble):
     """ Return the ensemble type
@@ -120,7 +121,7 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
                  percent_training=None,
                  early_stop=0,
                  metric='f1',
-                 float_threshold=-1e-6,
+                 eps=-1e-6,
                  column_names=None,
                  random_state=None,
                  algorithm = 'rulecosi+',
@@ -131,7 +132,7 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
         self.percent_training = percent_training
         self.early_stop = early_stop
         self.metric = metric
-        self.float_threshold = float_threshold
+        self.eps = eps
         self.column_names = column_names
         self.random_state = random_state
         self.algorithm = algorithm
@@ -432,7 +433,13 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                  rule_order='supp',
                  sort_by_class=None,
                  algorithm='rulecosi+',
-                 float_threshold=1e-6,
+                 inference_mode: str = "decision_list",  # or "aggregate"
+                 nb_alpha: float = 1.0,
+                 tau: float = 0.0,
+                 tau_max: float = 0.0,
+                 mix_n0: float = 50.0,
+                 mix_weight: str = "rational",
+                 eps=1e-6,
                  column_names=None,
                  random_state=None,
                  verbose=0
@@ -443,7 +450,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                          percent_training=percent_training,
                          early_stop=early_stop,
                          metric=metric,
-                         float_threshold=float_threshold,
+                         eps=eps,
                          column_names=column_names,
                          algorithm=algorithm,
                          random_state=random_state,
@@ -455,6 +462,13 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self.c = c
         self.rule_order = rule_order
         self.sort_by_class = sort_by_class
+        # self.prob_conf_mode = prob_conf_mode
+        self.inference_mode = inference_mode
+        self.nb_alpha = nb_alpha
+        self.tau = tau
+        self.tau_max = tau_max
+        self.mix_n0 = mix_n0
+        self.mix_weight = mix_weight
 
     def fit(self, X, y):
         """ Combine and simplify the decision trees from the base ensemble
@@ -573,7 +587,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         # First step is extract the rules
         self._rule_extractor = RuleExtractorFactory.get_rule_extractor(
             self.base_ensemble_, self.column_names,
-            self.classes_, self.X_, self.y_, self.float_threshold)
+            self.classes_, self.X_, self.y_, self.eps, self.inference_mode)
         if self.verbose > 0:
             print(
                 f'Extracting rules from {type(self.base_ensemble_).__name__} '
@@ -597,13 +611,19 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         elif self.algorithm == 'rulecosiprob':
             if self.verbose > 0:
                 print(f'Algorithm RuleCOSIProb selected.')
+
             self._rule_heuristics = RuleHeuristicsProb(X=self.X_, y=self.y_,
-                                                   classes_=self.classes_,
-                                                   condition_map=
-                                                   self._global_condition_map,
-                                                   cov_threshold=self.cov_threshold,
-                                                   conf_threshold=
-                                                   self.conf_threshold)
+                                                      classes_=self.classes_,
+                                                      condition_map=
+                                                      self._global_condition_map,
+                                                      cov_threshold=self.cov_threshold,
+                                                      conf_threshold=self.conf_threshold,
+                                                      nb_alpha=self.nb_alpha,
+                                                      tau=self.tau,
+                                                      tau_max=self.tau_max,
+                                                      mix_n0=self.mix_n0,
+                                                      mix_weight=self.mix_weight
+            )
         else:
             print(f'Unknown parameter algorithm. Using default algorithm RuleCOSI+.')
             self._rule_heuristics = RuleHeuristics(X=self.X_, y=self.y_,
@@ -630,6 +650,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             self._rule_heuristics.compute_rule_heuristics(
                 ruleset, recompute=True)
         self.simplified_ruleset_ = processed_rulesets[0]
+        # if self.algorithm == 'rulecosiprob':
+        #     self.simplified_ruleset_.inference_mode = getattr(self, "prob_inference_mode", "decision_list")
 
         self._simplify_rulesets(
             self.simplified_ruleset_)
@@ -931,6 +953,31 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                                  self._global_condition_map,
                                  classes=self.classes_)
         self._sort_ruleset(combined_rules)
+
+
+        per_class_keep = 150  # e.g., 50
+        max_keep = per_class_keep*len(self.classes_)  # e.g., 200
+
+        if (max_keep is not None and max_keep > 0) or (per_class_keep is not None and per_class_keep > 0):
+            kept = []
+            if per_class_keep is not None and per_class_keep > 0:
+                # keep top rules per predicted class (rule.y looks like [class_label])
+                counts = {c: 0 for c in self.classes_}
+                for r in list(combined_rules):
+                    cls = r.y[0]
+                    if counts.get(cls, 0) < per_class_keep:
+                        kept.append(r)
+                        counts[cls] = counts.get(cls, 0) + 1
+                # now apply global cap if needed
+                if max_keep is not None and max_keep > 0 and len(kept) > max_keep:
+                    kept = kept[:max_keep]
+            else:
+                kept = list(combined_rules)[:max_keep]
+
+            combined_rules = RuleSet(kept, self._global_condition_map, classes=self.classes_)
+
+
+        # print(len(combined_rules.rules))
         return combined_rules
 
     def _combine_sliced_rulesets(self, s_ruleset1, s_ruleset2):
@@ -949,8 +996,18 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             for r2 in s_ruleset2:
                 if len(r1.A) == 0 or len(r2.A) == 0:
                     continue
-                heuristics_dict = self._rule_heuristics.combine_heuristics(
-                    r1.heuristics_dict, r2.heuristics_dict)
+                if getattr(self, "prob_mode", "leaf") == "atomic":
+                    heuristics_dict = self._rule_heuristics.combine_heuristics(
+                        r1.heuristics_dict,
+                        r2.heuristics_dict,
+                        cov_threshold=self.cov_threshold,
+                        conf_threshold=self.conf_threshold,
+                    )
+                else:
+                    heuristics_dict = self._rule_heuristics.combine_heuristics(r1.heuristics_dict, r2.heuristics_dict)
+
+                # heuristics_dict = self._rule_heuristics.combine_heuristics(
+                #     r1.heuristics_dict, r2.heuristics_dict)
 
                 r1_AUr2_A = set(r1.A.union(r2.A))
 
@@ -980,17 +1037,19 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                         weights=[r1.weight,
                                  r2.weight]).reshape(
                         (len(self.classes_),))
-                    weight = (r1.weight() + r2.weight) / 2
+                    weight = (r1.weight + r2.weight) / 2
                 logit_score = 0
 
                 class_dist = ens_class_dist
+                combined_prior = normalize_probvec(r1.local_class_dist * r2.local_class_dist)
+
                 y_class_index = np.argmax(class_dist).item()
                 y = np.array([self.classes_[y_class_index]])
 
                 new_rule = Rule(frozenset(r1_AUr2_A),
                                 class_dist=class_dist,
                                 ens_class_dist=ens_class_dist,
-                                local_class_dist=ens_class_dist,
+                                local_class_dist=combined_prior,
                                 # rule_class_dist,
                                 logit_score=logit_score, y=y,
                                 y_class_index=y_class_index,
@@ -1078,6 +1137,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                 self._rule_heuristics.bitarray_.get_number_ones(
                     not_cov_samples) > 0 \
                 and found_rule:
+
+
             self._rule_heuristics.compute_rule_heuristics(ruleset,
                                                           not_cov_samples)
             self._sort_ruleset(ruleset)
@@ -1108,6 +1169,23 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             rule.update_string_representation()
             base_line_error = self._compute_pessimistic_error(rule.A,
                                                               rule.class_index)
+
+            # --- NEW: local cache for pessimistic error calls during simplification ---
+            # pe_cache = {}
+            #
+            # def _pe_cached(Aset):
+            #     # stable key: (class_index, sorted tuple of cond ids)
+            #     # cond is (id, Condition), we cache by id only
+            #     key = (int(rule.class_index), tuple(sorted(int(c[0]) for c in Aset)))
+            #     v = pe_cache.get(key)
+            #     if v is not None:
+            #         return v
+            #     v = self._compute_pessimistic_error(Aset, rule.class_index)
+            #     pe_cache[key] = v
+            #     return v
+            #
+            # base_line_error = _pe_cached(rule.A)
+
             min_error = 0
             while min_error <= base_line_error and len(rule.A) > 0 \
                     and base_line_error > 0:
@@ -1117,6 +1195,11 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                            cond[1].str)
                           for cond
                           in rule.A]
+                # errors = [(cond,
+                #            _pe_cached(rule.A.difference({cond})),
+                #            cond[1].str)
+                #           for cond
+                #           in rule.A]
 
                 min_error_tup = min(errors, key=lambda tup: (tup[1],
                                                              tup[2]))
@@ -1141,6 +1224,9 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self._rule_heuristics.compute_rule_heuristics(ruleset,
                                                       sequential_covering=True)
         self._sort_ruleset(ruleset)
+
+
+
 
     def _compute_pessimistic_error(self, conditions, class_index,
                                    not_cov_samples=None):
@@ -1167,10 +1253,18 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     class_index])) / self.X_.shape[0]
             return 100 * _statistical_error_estimate(self.X_.shape[0], e,
                                                      self.alpha_half_)
-
-        heuristics_dict, _ = self._rule_heuristics.get_conditions_heuristics(
-            conditions, not_cov_mask=not_cov_samples)
-
+        #
+        # heuristics_dict, _ = self._rule_heuristics.get_conditions_heuristics(
+        #     conditions, not_cov_mask=not_cov_samples)
+        if hasattr(self._rule_heuristics, "estimate_conditions_heuristics") and \
+                getattr(self._rule_heuristics, "fast_pessimistic_error", True):
+            heuristics_dict = self._rule_heuristics.estimate_conditions_heuristics(
+                conditions, not_cov_mask=not_cov_samples
+            )
+        else:
+            heuristics_dict, _ = self._rule_heuristics.get_conditions_heuristics(
+                conditions, not_cov_mask=not_cov_samples
+            )
         total_instances = heuristics_dict['cov_count']
         accurate_instances = heuristics_dict['class_cov_count'][class_index]
         error_instances = total_instances - accurate_instances

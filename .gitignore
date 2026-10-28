@@ -72,3 +72,10 @@ experiments/
 # Idea and vs code
 .idea/
 .vscode/
+
+/experiments_pkg/
+/extra_scripts/
+/results/
+/data/
+/defragTrees/
+/cache/

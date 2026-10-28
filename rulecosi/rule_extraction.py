@@ -518,12 +518,15 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
             raw_to_proba = expit(logit_score)
             class_dist = get_class_dist(raw_to_proba)
         else:
-            # raw_to_proba = logsumexp(logit_score)
-            class_dist = np.zeros(len(self.classes_))
-            if isinstance(logit_score, np.ndarray):
-                class_dist[class_index] = logsumexp(logit_score)
-            else:
-                class_dist[class_index] = expit(logit_score)
+            # Multiclass analogue of the binary branch. The tree targets one
+            # class, so its leaf increment goes to that class's logit only.
+            z = np.asarray(init, dtype=float).ravel().copy()
+
+            if z.size != len(self.classes_):
+                z = np.zeros(len(self.classes_), dtype=float)
+            z[class_index] += float(np.ravel(value[node_index])[0])
+            class_dist = softmax(z)
+
                 # class_dist[class_index] = expit(
                 #     logit_score)  # logsumexp(logit_score)  # softmax(raw_to_proba)
             # class_dist = logit_score - logsumexp(logit_score)
@@ -701,15 +704,29 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
         op_right = operator.ge  # Operator.GREATER_OR_EQUAL_THAN
         return op_left, op_right
 
-    def _get_gbm_init(self):
-        """get the initial estimate of a GBM ensemble
+    # def _get_gbm_init(self):
+    #     """get the initial estimate of a GBM ensemble
+    #
+    #     :return: a double value of the initial estimate of the GBM ensemble
+    #     """
+    #     if self._ensemble.base_score is None:
+    #         return self.class_ratio
+    #     else:
+    #         return self._ensemble.base_score
 
-        :return: a double value of the initial estimate of the GBM ensemble
+    def _get_gbm_init(self):
+        """Initial raw score of the ensemble, in the leaf values' own space.
+
+         :return: a double value of the initial estimate of the GBM ensemble
         """
-        if self._ensemble.base_score is None:
-            return self.class_ratio
-        else:
-            return self._ensemble.base_score
+
+        _, counts = np.unique(self.y, return_counts=True)
+        p = counts / counts.sum()
+        if len(counts) == 2:
+            p1 = float(np.clip(p[1], self.eps, 1 - self.eps))
+            return float(np.log(p1 / (1 - p1)))      # log-odds, positive class
+        return np.log(np.clip(p, self.eps, None))    # per-class log priors
+
 
 
 class LGBMClassifierExtractor(GBMClassifierRuleExtractor):
@@ -836,12 +853,25 @@ class LGBMClassifierExtractor(GBMClassifierRuleExtractor):
                                                   node_count, tree_dict)
             return node_count
 
-    def _get_gbm_init(self):
-        """get the initial estimate of a GBM ensemble
+    # def _get_gbm_init(self):
+    #     """get the initial estimate of a GBM ensemble
+    #
+    #     :return: a double value of the initial estimate of the GBM ensemble
+    #     """
+    #     return self.class_ratio
 
-        :return: a double value of the initial estimate of the GBM ensemble
+    def _get_gbm_init(self):
+        """Initial raw score of the ensemble, in the leaf values' own space.
+
+         :return: a double value of the initial estimate of the GBM ensemble
         """
-        return self.class_ratio
+
+        _, counts = np.unique(self.y, return_counts=True)
+        p = counts / counts.sum()
+        if len(counts) == 2:
+            p1 = float(np.clip(p[1], self.eps, 1 - self.eps))
+            return float(np.log(p1 / (1 - p1)))  # log-odds, positive class
+        return np.log(np.clip(p, self.eps, None))  # per-class log priors
 
 
 class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
@@ -992,12 +1022,24 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
                                                   tree_level, tree_dict)
             return node_count
 
+    # def _get_gbm_init(self):
+    #     """get the initial estimate of a GBM ensemble
+    #
+    #     :return: a double value of the initial estimate of the GBM ensemble
+    #     """
+    #     return self.class_ratio
     def _get_gbm_init(self):
-        """get the initial estimate of a GBM ensemble
+        """Initial raw score of the ensemble, in the leaf values' own space.
 
-        :return: a double value of the initial estimate of the GBM ensemble
+         :return: a double value of the initial estimate of the GBM ensemble
         """
-        return self.class_ratio
+
+        _, counts = np.unique(self.y, return_counts=True)
+        p = counts / counts.sum()
+        if len(counts) == 2:
+            p1 = float(np.clip(p[1], self.eps, 1 - self.eps))
+            return float(np.log(p1 / (1 - p1)))  # log-odds, positive class
+        return np.log(np.clip(p, self.eps, None))  # per-class log priors
 
 
 class RuleExtractorFactory:

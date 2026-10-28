@@ -44,8 +44,11 @@ from sklearn.ensemble import GradientBoostingRegressor
 
 from rulecosi.rules import Rule, RuleSet
 from .rule_extraction import RuleExtractorFactory
-from .rule_heuristics import RuleHeuristics
 from .rule_heuristics_prob import RuleHeuristicsProb
+# Note: .rulelat is intentionally not imported here. It depends on
+# `graphviz` and `concepts`, which are optional. The to_rulelat /
+# save_rulelat methods import it lazily so users who never call those
+# methods don't need those packages installed.
 
 from .helpers import normalize_probvec
 
@@ -111,6 +114,62 @@ def _statistical_error_estimate(N, e, z_alpha_half):
     return numerator / denominator
 
 
+# Estimation-mode presets and validation
+_EM_PRESETS = {
+    'exact':  {'merge_filter': 'exact',  'merge_score': 'exact',
+               'pessimistic':  'exact',  'seq_covering': 'exact'},
+    'hybrid': {'merge_filter': 'approx', 'merge_score': 'approx',
+               'pessimistic':  'approx', 'seq_covering': 'exact'},
+    'approx': {'merge_filter': 'approx', 'merge_score': 'approx',
+               'pessimistic':  'approx', 'seq_covering': 'approx'},
+}
+
+_EM_KEYS = ('merge_filter', 'merge_score', 'pessimistic', 'seq_covering')
+
+
+def _resolve_estimation_mode(estimation_mode):
+    """Validate and normalize the ``estimation_mode`` parameter.
+
+    Accepts either a preset string ('exact', 'hybrid', 'approx'), a dict
+    with all four keys, or None (which resolves to 'hybrid'). Returns a
+    dict with every key populated.
+    """
+    if estimation_mode is None:
+        return dict(_EM_PRESETS['hybrid'])
+
+    if isinstance(estimation_mode, str):
+        if estimation_mode not in _EM_PRESETS:
+            raise ValueError(
+                f"estimation_mode preset must be one of "
+                f"{sorted(_EM_PRESETS)}, got {estimation_mode!r}.")
+        return dict(_EM_PRESETS[estimation_mode])
+
+    if isinstance(estimation_mode, dict):
+        missing = [k for k in _EM_KEYS if k not in estimation_mode]
+        extra = [k for k in estimation_mode if k not in _EM_KEYS]
+        if missing:
+            raise ValueError(
+                f"estimation_mode dict is missing keys: {missing}. "
+                f"Required keys are {list(_EM_KEYS)}.")
+        if extra:
+            raise ValueError(
+                f"estimation_mode dict has unknown keys: {extra}. "
+                f"Required keys are {list(_EM_KEYS)}.")
+        out = {}
+        for k in _EM_KEYS:
+            v = estimation_mode[k]
+            if v not in ('exact', 'approx'):
+                raise ValueError(
+                    f"estimation_mode['{k}'] must be 'exact' or 'approx', "
+                    f"got {v!r}.")
+            out[k] = v
+        return out
+
+    raise TypeError(
+        f"estimation_mode must be None, a preset string, or a dict, "
+        f"got {type(estimation_mode).__name__}.")
+
+
 class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
     """ Abstract base class for RuleCOSI estimators."""
 
@@ -124,7 +183,6 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
                  eps=-1e-6,
                  column_names=None,
                  random_state=None,
-                 algorithm = 'rulecosi+',
                  verbose=0):
         self.base_ensemble = base_ensemble
         self.n_estimators = n_estimators
@@ -135,7 +193,6 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
         self.eps = eps
         self.column_names = column_names
         self.random_state = random_state
-        self.algorithm = algorithm
         self.verbose = verbose
 
     def _more_tags(self):
@@ -350,6 +407,52 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         class following the order provided by the user. The list should
         contain the actual classes passed in y when calling the fit method.
 
+    estimation_mode: str, dict, or None, default=None
+        Controls when rule statistics are computed exactly (via bitset
+        operations on the training data) versus approximated via the Naive
+        Bayes posterior. Accepts a preset string or a fine-grained dict.
+
+        Preset strings:
+
+        - 'exact':  All toggles set to 'exact'. This reproduces the
+          behavior of RC+ (RuleCOSI+). In this mode ``nb_alpha`` is
+          ignored, and ``tau``/``mix_n0`` only affect rule posteriors if
+          leaf-informed smoothing is triggered with tau > 0.
+        - 'hybrid': RCProb default. Cheap approximation during rule merging
+          and pessimistic-error generalization, exact empirical counting
+          in sequential covering.
+        - 'approx': All toggles 'approx'. Fastest but most lossy; provided
+          for ablation studies, not recommended as a production setting.
+
+        Fine-grained dict (all four keys required):
+
+            {'merge_filter':  'exact' | 'approx',
+             'merge_score':   'exact' | 'approx',
+             'pessimistic':   'exact' | 'approx',
+             'seq_covering':  'exact' | 'approx'}
+
+        - merge_filter: early rejection rule used during rule merging.
+          'approx' uses an inexpensive upper bound on intersection coverage
+          (min(n1, n2) / N) plus the NB posterior confidence; 'exact'
+          materializes the intersection bitset and popcounts before
+          rejecting.
+        - merge_score: how surviving merge candidates are scored. 'approx'
+          writes the NB posterior into conf and the independence-product
+          estimate into cov; 'exact' performs the bitset AND and popcount.
+        - pessimistic: how rule statistics are computed inside the
+          generalization loop's pessimistic error estimate.
+        - seq_covering: how rules are scored during sequential covering.
+          'approx' effectively skips per-iteration masking and judges
+          rules against their carried (possibly approximate) stats; it is
+          provided mainly for ablation studies and is not recommended as
+          a production setting.
+
+    inference_mode: str, default="decision_list"
+        Inference strategy used by the fitted ruleset. 'decision_list' fires
+        the first matching rule (ordered list semantics). 'aggregate' sums
+        the class distributions of all firing rules and predicts the
+        normalized argmax (majority-vote-style).
+
     column_names: array of string, default=None
         Array of strings with the name of the columns in the data. This is
         useful for displaying the name of the features in the generated rules.
@@ -432,13 +535,11 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                  metric='f1',
                  rule_order='supp',
                  sort_by_class=None,
-                 algorithm='rulecosi+',
-                 inference_mode: str = "decision_list",  # or "aggregate"
+                 estimation_mode=None,
+                 inference_mode: str = "decision_list",  # "decision_list" or "aggregate"
                  nb_alpha: float = 1.0,
                  tau: float = 0.0,
-                 tau_max: float = 0.0,
                  mix_n0: float = 50.0,
-                 mix_weight: str = "rational",
                  eps=1e-6,
                  column_names=None,
                  random_state=None,
@@ -452,7 +553,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                          metric=metric,
                          eps=eps,
                          column_names=column_names,
-                         algorithm=algorithm,
                          random_state=random_state,
                          verbose=verbose
                          )
@@ -462,13 +562,11 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self.c = c
         self.rule_order = rule_order
         self.sort_by_class = sort_by_class
-        # self.prob_conf_mode = prob_conf_mode
+        self.estimation_mode = estimation_mode
         self.inference_mode = inference_mode
         self.nb_alpha = nb_alpha
         self.tau = tau
-        self.tau_max = tau_max
         self.mix_n0 = mix_n0
-        self.mix_weight = mix_weight
 
     def fit(self, X, y):
         """ Combine and simplify the decision trees from the base ensemble
@@ -596,43 +694,25 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self._global_condition_map = self._rule_extractor.extract_rules()
         processed_rulesets = copy.deepcopy(self.original_rulesets_)
 
-        # We create the heuristics object which will compute all the
-        # heuristics related measures
-        if self.algorithm == 'rulecosi+':
-            if self.verbose > 0:
-                print(f'Algorithm RuleCOSI+ selected.')
-            self._rule_heuristics = RuleHeuristics(X=self.X_, y=self.y_,
-                                                   classes_=self.classes_,
-                                                   condition_map=
-                                                   self._global_condition_map,
-                                                   cov_threshold=self.cov_threshold,
-                                                   conf_threshold=
-                                                   self.conf_threshold)
-        elif self.algorithm == 'rulecosiprob':
-            if self.verbose > 0:
-                print(f'Algorithm RuleCOSIProb selected.')
+        # Resolve estimation_mode once, validating at fit time.
+        self._em = _resolve_estimation_mode(self.estimation_mode)
+        if self.verbose > 0:
+            print(f'Estimation mode resolved: {self._em}')
 
-            self._rule_heuristics = RuleHeuristicsProb(X=self.X_, y=self.y_,
-                                                      classes_=self.classes_,
-                                                      condition_map=
-                                                      self._global_condition_map,
-                                                      cov_threshold=self.cov_threshold,
-                                                      conf_threshold=self.conf_threshold,
-                                                      nb_alpha=self.nb_alpha,
-                                                      tau=self.tau,
-                                                      tau_max=self.tau_max,
-                                                      mix_n0=self.mix_n0,
-                                                      mix_weight=self.mix_weight
-            )
-        else:
-            print(f'Unknown parameter algorithm. Using default algorithm RuleCOSI+.')
-            self._rule_heuristics = RuleHeuristics(X=self.X_, y=self.y_,
-                                                   classes_=self.classes_,
-                                                   condition_map=
-                                                   self._global_condition_map,
-                                                   cov_threshold=self.cov_threshold,
-                                                   conf_threshold=
-                                                   self.conf_threshold)
+        self._rule_heuristics = RuleHeuristicsProb(
+            X=self.X_, y=self.y_,
+            classes_=self.classes_,
+            condition_map=self._global_condition_map,
+            cov_threshold=self.cov_threshold,
+            conf_threshold=self.conf_threshold,
+            nb_alpha=self.nb_alpha,
+            tau=self.tau,
+            mix_n0=self.mix_n0,
+            em_merge_filter=self._em['merge_filter'],
+            em_merge_score=self._em['merge_score'],
+            em_pessimistic=self._em['pessimistic'],
+            em_seq_covering=self._em['seq_covering'],
+        )
         if self.verbose > 0:
             print(f'Initializing sets and computing condition map...')
         self._initialize_sets()
@@ -650,8 +730,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             self._rule_heuristics.compute_rule_heuristics(
                 ruleset, recompute=True)
         self.simplified_ruleset_ = processed_rulesets[0]
-        # if self.algorithm == 'rulecosiprob':
-        #     self.simplified_ruleset_.inference_mode = getattr(self, "prob_inference_mode", "decision_list")
 
         self._simplify_rulesets(
             self.simplified_ruleset_)
@@ -692,6 +770,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                 print(
                     f'\tSequential covering pruned rules size: '
                     f'{len(combined_rules.rules)} rules')
+
             # simplify rules
             self._simplify_rulesets(combined_rules)
             if self.verbose > 1:
@@ -704,6 +783,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                 if self.verbose > 1:
                     print(f'\tCombined rules are empty, skipping iteration.')
                 continue
+
             self.simplified_ruleset_, best_ruleset = self._evaluate_combinations(
                 self.simplified_ruleset_, combined_rules)
 
@@ -951,30 +1031,30 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     self._combine_sliced_rulesets(s_ruleset1, s_ruleset2))
         combined_rules = RuleSet(list(combined_rules),
                                  self._global_condition_map,
-                                 classes=self.classes_)
+                                 classes=self.classes_,inference_mode=self.inference_mode)
         self._sort_ruleset(combined_rules)
 
 
-        per_class_keep = 150  # e.g., 50
-        max_keep = per_class_keep*len(self.classes_)  # e.g., 200
-
-        if (max_keep is not None and max_keep > 0) or (per_class_keep is not None and per_class_keep > 0):
-            kept = []
-            if per_class_keep is not None and per_class_keep > 0:
-                # keep top rules per predicted class (rule.y looks like [class_label])
-                counts = {c: 0 for c in self.classes_}
-                for r in list(combined_rules):
-                    cls = r.y[0]
-                    if counts.get(cls, 0) < per_class_keep:
-                        kept.append(r)
-                        counts[cls] = counts.get(cls, 0) + 1
-                # now apply global cap if needed
-                if max_keep is not None and max_keep > 0 and len(kept) > max_keep:
-                    kept = kept[:max_keep]
-            else:
-                kept = list(combined_rules)[:max_keep]
-
-            combined_rules = RuleSet(kept, self._global_condition_map, classes=self.classes_)
+        # per_class_keep = 150  # e.g., 50
+        # max_keep = per_class_keep*len(self.classes_)  # e.g., 200
+        #
+        # if (max_keep is not None and max_keep > 0) or (per_class_keep is not None and per_class_keep > 0):
+        #     kept = []
+        #     if per_class_keep is not None and per_class_keep > 0:
+        #         # keep top rules per predicted class (rule.y looks like [class_label])
+        #         counts = {c: 0 for c in self.classes_}
+        #         for r in list(combined_rules):
+        #             cls = r.y[0]
+        #             if counts.get(cls, 0) < per_class_keep:
+        #                 kept.append(r)
+        #                 counts[cls] = counts.get(cls, 0) + 1
+        #         # now apply global cap if needed
+        #         if max_keep is not None and max_keep > 0 and len(kept) > max_keep:
+        #             kept = kept[:max_keep]
+        #     else:
+        #         kept = list(combined_rules)[:max_keep]
+        #
+        #     combined_rules = RuleSet(kept, self._global_condition_map, classes=self.classes_)
 
 
         # print(len(combined_rules.rules))
@@ -996,18 +1076,14 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             for r2 in s_ruleset2:
                 if len(r1.A) == 0 or len(r2.A) == 0:
                     continue
-                if getattr(self, "prob_mode", "leaf") == "atomic":
-                    heuristics_dict = self._rule_heuristics.combine_heuristics(
-                        r1.heuristics_dict,
-                        r2.heuristics_dict,
-                        cov_threshold=self.cov_threshold,
-                        conf_threshold=self.conf_threshold,
-                    )
-                else:
-                    heuristics_dict = self._rule_heuristics.combine_heuristics(r1.heuristics_dict, r2.heuristics_dict)
-
-                # heuristics_dict = self._rule_heuristics.combine_heuristics(
-                #     r1.heuristics_dict, r2.heuristics_dict)
+                # Thresholds are always passed: combine_heuristics decides
+                # internally how to use them based on em_merge_filter.
+                heuristics_dict = self._rule_heuristics.combine_heuristics(
+                    r1.heuristics_dict,
+                    r2.heuristics_dict,
+                    cov_threshold=self.cov_threshold,
+                    conf_threshold=self.conf_threshold,
+                )
 
                 r1_AUr2_A = set(r1.A.union(r2.A))
 
@@ -1084,37 +1160,84 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         :return: return the set of conditions with no redundancy
         """
         cond_map = self._global_condition_map  # just for readability
-        # create list with this format ["(att_index, 'OPERATOR')", 'cond_id']
-        att_op_list = [
-            [(cond[1].att_index, cond[1].op.__name__), cond[0]]
-            for cond in conditions]
-        att_op_list = np.array(att_op_list, dtype=object)
-        # First part is to remove redundant conditions
-        # (e.g. att1>5 and att1> 10)
-        # create list for removing redundant conditions
-        dict_red_cond = {
-            i[0]: att_op_list[(att_op_list == i[0]).nonzero()[0]][:, 1]
-            for i in att_op_list}
-        # create generator to traverse just conditions with the same att_index
-        # and operator that appear more than once
-        gen_red_cond = ((att_op, conds) for (att_op, conds) in
-                        dict_red_cond.items() if len(conds) > 1)
+        # Group the condition ids by (attribute index, operator name).
+        # An earlier version built an (n, 2) object array and compared it
+        # against the 2-tuple key; NumPy broadcast that tuple along the
+        # array's 2-wide last axis instead of matching rows, so no group
+        # was ever found and this method silently returned its input.
+        groups = {}
+        for cond_id, cond in conditions:
+            key = (cond.att_index, cond.op.__name__)
+            groups.setdefault(key, []).append(cond_id)
 
-        for (att_op, conds) in gen_red_cond:
-            tup_att_op = literal_eval(att_op)
-            list_conds = {cond_map[int(id_)] for id_ in conds}
-            if tup_att_op[1] in ['lt', 'le']:
-                edge_condition = min(list_conds, key=lambda
-                    item: item.value)  # condition at the edge of the box
-            if tup_att_op[1] in ['gt', 'ge']:
+        # Traverse only the groups that appear more than once, that is,
+        # the attribute/operator pairs that carry a redundancy.
+        for (_att_index, op_name), cond_ids in groups.items():
+            if len(cond_ids) < 2:
+                continue
+            list_conds = {cond_map[int(id_)] for id_ in cond_ids}
+            # Keep the condition at the edge of the box: the smallest
+            # upper bound, or the largest lower bound. Bounds in opposite
+            # directions on the same attribute describe an interval and
+            # are grouped separately, so both survive.
+            if op_name in ['lt', 'le']:
+                edge_condition = min(list_conds, key=lambda item: item.value)
+            elif op_name in ['gt', 'ge']:
                 edge_condition = max(list_conds, key=lambda item: item.value)
-            list_conds.remove(
-                edge_condition)  # remove the edge condition of the box from
-            # the list, so it will remain
-            # [conditions.remove(hash(cond)) for cond in list_conds]
-            [conditions.remove((hash(cond), cond)) for cond in list_conds]
+            else:
+                continue
+            # Remove the edge condition from the list, so it will remain
+            list_conds.discard(edge_condition)
+            for cond in list_conds:
+                conditions.discard((hash(cond), cond))
 
         return frozenset(conditions)
+
+    # def _simplify_conditions(self, conditions):
+    #     """ Remove redundant conditions of a single rule.
+    #
+    #     Redundant conditions are conditions with the same attribute and same
+    #     operator but different value.
+    #
+    #     For example: (att1 > 5) ^ (att1 > 10). In this case we keep the
+    #     second one because it contains the first one
+    #
+    #     :param conditions: set of conditions' ids
+    #
+    #     :return: return the set of conditions with no redundancy
+    #     """
+    #     cond_map = self._global_condition_map  # just for readability
+    #     # create list with this format ["(att_index, 'OPERATOR')", 'cond_id']
+    #     att_op_list = [
+    #         [(cond[1].att_index, cond[1].op.__name__), cond[0]]
+    #         for cond in conditions]
+    #     att_op_list = np.array(att_op_list, dtype=object)
+    #     # First part is to remove redundant conditions
+    #     # (e.g. att1>5 and att1> 10)
+    #     # create list for removing redundant conditions
+    #     dict_red_cond = {
+    #         i[0]: att_op_list[(att_op_list == i[0]).nonzero()[0]][:, 1]
+    #         for i in att_op_list}
+    #     # create generator to traverse just conditions with the same att_index
+    #     # and operator that appear more than once
+    #     gen_red_cond = ((att_op, conds) for (att_op, conds) in
+    #                     dict_red_cond.items() if len(conds) > 1)
+    #
+    #     for (att_op, conds) in gen_red_cond:
+    #         tup_att_op = literal_eval(att_op)
+    #         list_conds = {cond_map[int(id_)] for id_ in conds}
+    #         if tup_att_op[1] in ['lt', 'le']:
+    #             edge_condition = min(list_conds, key=lambda
+    #                 item: item.value)  # condition at the edge of the box
+    #         if tup_att_op[1] in ['gt', 'ge']:
+    #             edge_condition = max(list_conds, key=lambda item: item.value)
+    #         list_conds.remove(
+    #             edge_condition)  # remove the edge condition of the box from
+    #         # the list, so it will remain
+    #         # [conditions.remove(hash(cond)) for cond in list_conds]
+    #         [conditions.remove((hash(cond), cond)) for cond in list_conds]
+    #
+    #     return frozenset(conditions)
 
     def _sequential_covering_pruning(self, ruleset):
         """Reduce the size of the ruleset by removing meaningless rules.
@@ -1126,9 +1249,16 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         training set are covered, 2. all the rules on ruleset are used or 3.
         there is no rule that satisfies the coverage and accuracy constraints.
 
+        When ``self._em['seq_covering'] == 'approx'``, the per-iteration
+        masked recomputation of rule heuristics is skipped: rules are
+        evaluated against the stats they already carry. This is coarser
+        than the exact path because it ignores the shrinking uncovered
+        set, but it removes all bitset masking work from the inner loop.
+
         :param ruleset: ruleset R to be pruned
         :return:
         """
+        approx_seq = (self._em['seq_covering'] == 'approx')
         return_ruleset = []
         not_cov_samples = self._rule_heuristics.ones
         found_rule = True
@@ -1138,9 +1268,9 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     not_cov_samples) > 0 \
                 and found_rule:
 
-
-            self._rule_heuristics.compute_rule_heuristics(ruleset,
-                                                          not_cov_samples)
+            if not approx_seq:
+                self._rule_heuristics.compute_rule_heuristics(ruleset,
+                                                              not_cov_samples)
             self._sort_ruleset(ruleset)
             found_rule = False
             for rule in ruleset:
@@ -1253,11 +1383,9 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     class_index])) / self.X_.shape[0]
             return 100 * _statistical_error_estimate(self.X_.shape[0], e,
                                                      self.alpha_half_)
-        #
-        # heuristics_dict, _ = self._rule_heuristics.get_conditions_heuristics(
-        #     conditions, not_cov_mask=not_cov_samples)
-        if hasattr(self._rule_heuristics, "estimate_conditions_heuristics") and \
-                getattr(self._rule_heuristics, "fast_pessimistic_error", True):
+
+        if self._em['pessimistic'] == 'approx' and hasattr(
+                self._rule_heuristics, "estimate_conditions_heuristics"):
             heuristics_dict = self._rule_heuristics.estimate_conditions_heuristics(
                 conditions, not_cov_mask=not_cov_samples
             )
@@ -1352,3 +1480,40 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     f'\tBest {self.metric}, Previous combined rules: '
                     f'{simplified_ruleset.metric(self.metric)}')
             return simplified_ruleset, 'simp'
+
+    def to_rulelat(self, class_of_interest=None, config=None):
+        check_is_fitted(self)
+        from .rulelat import render_rulelat
+        return render_rulelat(
+            estimator=self,
+            class_of_interest=class_of_interest,
+            config=config
+        )
+
+    def save_rulelat(self, filepath, class_of_interest=None, config=None, cleanup=True, format=None):
+        check_is_fitted(self)
+        from .rulelat import save_rulelat as _save_rulelat_file
+        return _save_rulelat_file(
+            estimator=self,
+            filepath=filepath,
+            class_of_interest=class_of_interest,
+            config=config,
+            cleanup=cleanup,
+            format=format
+        )
+
+    def save_rulelat_many(self, filepath, formats=("png", "pdf", "svg"),
+                          class_of_interest=None, config=None, cleanup=True):
+        check_is_fitted(self)
+        from .rulelat import save_rulelat as _save_rulelat_file
+        output_paths = {}
+        for fmt in formats:
+            output_paths[fmt] = _save_rulelat_file(
+                estimator=self,
+                filepath=filepath,
+                class_of_interest=class_of_interest,
+                config=config,
+                cleanup=cleanup,
+                format=fmt
+            )
+        return output_paths

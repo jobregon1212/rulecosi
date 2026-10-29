@@ -2,6 +2,9 @@ from abc import ABCMeta
 from abc import abstractmethod
 import numpy as np
 from gmpy2 import popcount
+
+# int.bit_count (Python >= 3.10) avoids the conversion to an mpz
+_count_ones = int.bit_count if hasattr(int, 'bit_count') else popcount
 from sys import byteorder
 
 from bitarray import bitarray
@@ -66,6 +69,10 @@ class BitarrayBackend(metaclass=ABCMeta):
         :return:
         """
 
+    @abstractmethod
+    def get_bool_array(self, array):
+        """Inverse of :meth:`get_array`: boolean numpy array of length n."""
+
 
 class PythonIntArray(BitarrayBackend):
     def generate_ones(self):
@@ -82,7 +89,7 @@ class PythonIntArray(BitarrayBackend):
         return array.bit_length()
 
     def get_number_ones(self, array):
-        return popcount(array)
+        return _count_ones(array)
 
     def get_complement(self, array, ones=None):
         return array ^ ones
@@ -90,6 +97,12 @@ class PythonIntArray(BitarrayBackend):
     def get_array(self, bool_array):
         return int.from_bytes(np.packbits(bool_array),
                               byteorder=byteorder)
+
+    def get_bool_array(self, array):
+        n_bytes = (self.n + 7) // 8
+        bits = np.unpackbits(np.frombuffer(
+            array.to_bytes(n_bytes, byteorder=byteorder), dtype=np.uint8))
+        return bits[:self.n].astype(bool)
 
 
 class BitArray(BitarrayBackend):
@@ -114,3 +127,6 @@ class BitArray(BitarrayBackend):
 
     def get_array(self, bool_array):
         return bitarray(bool_array.astype(int).tolist())
+
+    def get_bool_array(self, array):
+        return np.array(array.tolist(), dtype=bool)

@@ -15,11 +15,11 @@ DESCRIPTION = 'A machine learning algorithm to combine and simplify rules ' \
 with codecs.open('README.rst', encoding='utf-8-sig') as f:
     LONG_DESCRIPTION = f.read()
 MAINTAINER = 'J. Obregon'
-MAINTAINER_EMAIL = 'jobregon@khu.ac.kr'
+MAINTAINER_EMAIL = 'jobregon@seoultech.ac.kr'
 URL = 'http://josue-obregon.com/'
 LICENSE = 'MIT'
 DOWNLOAD_URL = 'https://github.com/jobregon1212/rulecosi'
-VERSION = '0.0.2'
+VERSION = __version__
 INSTALL_REQUIRES = ['pandas', 'numpy', 'scipy', 'scikit-learn',
                     'bitarray', 'gmpy2']
 CLASSIFIERS = ['Intended Audience :: Science/Research',
@@ -48,6 +48,7 @@ EXTRAS_REQUIRE = {
     'xgboost': ['xgboost'],
     'lightgbm': ['lightgbm'],
     'catboost': ['catboost'],
+    'rulelat': ['graphviz', 'concepts'],
 }
 
 setup(name=DISTNAME,

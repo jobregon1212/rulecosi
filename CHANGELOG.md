@@ -1,0 +1,58 @@
+# Changelog
+
+The format follows Keep a Changelog; versions follow Semantic Versioning.
+
+## [0.1.0] - unreleased
+
+RCProb, the probabilistic extension of RuleCOSI+. Includes every fix of 0.0.3.
+
+### Added
+- `estimation_mode` ('exact', 'hybrid', or a dict of the toggles `merge_filter`, `merge_score`, `pessimistic`, `seq_covering`): exact counting or the Naive Bayes approximation at each search stage. 'exact' is RuleCOSI+. Sequential covering is always exact.
+- `rule_proba` ('ensemble', 'empirical', 'mixture'): probability vector of each rule. 'ensemble' is the RuleCOSI+ vector; 'empirical' the class frequencies of the covered training records; 'mixture' the RCProb mixture of the Naive Bayes estimate and an m-estimate whose prior is the ensemble's mean prediction over the covered training records. Default: 'ensemble' in exact mode, 'mixture' otherwise.
+- Parameters `nb_alpha`, `tau`, `mix_n0` for the 'mixture' probabilities.
+- `predict_proba(X, proba_kind=...)`: all probability kinds are stored on the fitted rules and can be selected without refitting.
+- `inference_mode='aggregate'`: sums and normalizes the vectors of all matching rules.
+- RuleLat concept-lattice visualization (`build_rulelat`, `render_rulelat`, `save_rulelat`, `RuleCOSIClassifier.to_rulelat`), optional: `pip install rulecosi[rulelat]`.
+- `search_stats_`: per-iteration counts of the combination search (pairs, bad- and good-set hits, candidates with an empty intersection, candidates rejected by the approximate merge filter, rejections by coverage, confidence or both, accepted combinations, duplicates), rules after combination, sequential covering and generalization, the metric of each step, the sizes of the good and bad sets, and wall and CPU time of each stage.
+- `RuleSet.to_json` / `RuleSet.from_json` (and `to_dict` / `from_dict`): a fitted ruleset is saved with exact thresholds and all probability vectors and reloaded with identical predictions, also in another process.
+- Test suite: estimator, invariance and determinism tests, search statistics, serialization, and reproduction tests against RuleCOSI+ (`tests/oracle/build_oracle.py`).
+
+### Changed
+- All rule probability vectors are floored at 1e-12 and renormalized.
+- `float_threshold` renamed `eps` (breaking).
+- The Naive Bayes evidence of the final rules is summed in a fixed condition order, so the 'mixture' probabilities are bitwise identical across processes.
+- Hybrid merging discards candidates whose intersection is empty (the intersection was already computed for sequential covering). Final rules are unchanged; fewer candidates reach sequential covering, and `search_stats_` counts them as zero coverage.
+- The 'approx' preset is removed; sequential covering is always exact.
+
+### Performance
+None of these changes alters the fitted rules or probabilities; fit time falls by about a third to a half on the benchmark datasets.
+- Bit counting with `int.bit_count` (Python >= 3.10; gmpy2 otherwise).
+- The exact-threshold sort key is cached on each rule until its antecedent changes.
+- Training-set predictions during the search are read from the rules' coverage bitsets instead of evaluating the conditions.
+- Sequential covering recomputes only the rules that overlap the records covered in the previous round, and drops rules whose remaining coverage is at or below `cov_threshold`.
+- Condition bitsets are built from a column-major copy of the training data.
+- The ensemble vector of a merged rule is computed without `np.mean`, and the text of a rule's consequent is cached per class value.
+
+## [0.0.3] - unreleased
+
+RuleCOSI+ bug fixes on top of 0.0.2.
+
+### Fixed
+- `_simplify_conditions` never removed redundant conditions (an object-array comparison against a tuple matched nothing), so rules could keep, e.g., both `x > 6.5` and `x > 7.5`.
+- Merged antecedents are simplified at merge time (RuleCOSI+ paper, Procedure 1, line 5).
+- The bad-combination cache is consulted before a candidate's statistics are computed.
+- Multiclass gradient boosting (scikit-learn): a leaf rule stored the raw leaf score at its tree's class position and zeros elsewhere, which is not a probability vector, and leaves with a negative score got the lowest other class index as consequent. The vector and consequent are now the ensemble's mean prediction over the training records in the leaf.
+- Rule ordering: ties in the rule string (thresholds rounded to 3 decimals) are broken on exact thresholds, so the order no longer depends on the process.
+- `Rule.__init__` failed when `classes=None`.
+- `_combine_sliced_rulesets` called `r1.weight()` on an attribute (crash with weighted ensembles).
+- scikit-learn >= 1.6: `__sklearn_tags__` (multiclass declared), `n_features_in_`, scikit-learn's feature-count error message; `check_estimator` passes.
+- Package version: `_version.py` said 0.0.1 while setup.py said 0.0.2; setup.py now reads `_version.py`. Maintainer e-mail updated.
+
+## [0.0.2] - 2025-01-02
+
+RuleCOSI+ as published (commit cd7acee). Last change: JSON output for rules.
+
+## Unreleased history
+
+- 2025-10-29, 2025-10-30 (cbdcc44, 02304ac): RCProb prototypes.
+- 2026-04-17 (04ac975): first implementation of RCProb (Information Sciences submission).

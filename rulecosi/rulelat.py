@@ -1,3 +1,10 @@
+"""RuleLat: concept-lattice visualization of a fitted RuleCOSI ruleset.
+
+Rules are objects and their conditions and classes are attributes of a
+formal context; the concept lattice of that context is drawn with Graphviz.
+Requires the optional packages ``graphviz`` and ``concepts``.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,107 +33,76 @@ except ImportError as exc:  # pragma: no cover
 
 @dataclass
 class RuleLatConfig:
-    # =========================
-    # RuleLat Configuration
-    # =========================
-    # This configuration controls both:
-    # 1. Graphviz rendering (layout, style)
-    # 2. Custom label placement heuristics (RuleLat-specific logic)
-    #
-    # IMPORTANT:
-    # Many parameters exist to compensate for Graphviz limitations:
-    # - Graphviz does NOT optimize edge labels globally
-    # - labeldistance + labelangle must be manually tuned
-    # - adaptive heuristics are used for readability
+    """Rendering options of a RuleLat graph.
 
-    # =========================
-    # Graph / Output
-    # =========================
-    graph_name: str = "RuleLat"  # Name of the graph (internal Graphviz identifier)
+    Graphviz does not place edge labels globally, so the label distances and
+    angles below are set by hand, with adaptive values computed from node
+    size and label length (``*_base``, ``*_node_factor``,
+    ``*_label_factor``, ``*_max``).
+
+    ``show_condition_ids`` shows conditions as a_1, a_2, ... (True) or as
+    their full text (False). ``print_all_classes`` uses per-class sample
+    counts (True) or total counts (False).
+    """
+
+    graph_name: str = "RuleLat"
     engine: str = "dot"  # Layout engine (dot = hierarchical, recommended)
     format: str = "png"  # Output format (png, pdf, svg)
 
-    # =========================
-    # Visibility Toggles
-    # =========================
     show_rule_metrics: bool = True  # Show cov/conf/supp + class distribution
     show_edge_labels: bool = True  # Show edge counts (number of instances)
     show_condition_labels: bool = True  # Show condition labels (a_i or real conditions)
     show_rule_labels: bool = True  # Show rule IDs (r_i)
 
-    # =========================
-    # Node Appearance
-    # =========================
-    node_shape: str = "circle"  # Graphviz node shape
-    node_style: str = "filled"  # Filled nodes
+    node_shape: str = "circle"
+    node_style: str = "filled"
     node_fillcolor: str = "#d9d9d9"  # Default node color (intermediate nodes)
 
-    # Class nodes (y(win), y(loss))
-    class_node_fillcolor: str = "#404040"  # Dark background
-    class_node_fontcolor: str = "white"  # White text
+    # class nodes
+    class_node_fillcolor: str = "#404040"
+    class_node_fontcolor: str = "white"
     class_node_fontsize: str = "13"  # Font size inside class nodes
-    class_node_size: float = 0.45  # Fixed size for class nodes (important for consistency)
+    class_node_size: float = 0.45  # fixed size for class nodes
 
-    # =========================
-    # Edge Appearance
-    # =========================
     edge_dir: str = "none"  # No arrowheads (undirected visual style)
-    edge_color: str = "#00000066"  # Semi-transparent edges (helps readability)
+    edge_color: str = "#00000066"  # semi-transparent
 
     # Edge thickness scaling
-    edge_penwidth_min: float = 1.0  # Minimum thickness
+    edge_penwidth_min: float = 1.0
     edge_penwidth_max: float = 7.0  # Maximum thickness (scaled by support)
 
-    # =========================
-    # Node Size Scaling
-    # =========================
-    base_node_width: float = 0.30  # Minimum node width
-    base_node_height: float = 0.30  # Minimum node height
+    base_node_width: float = 0.30
+    base_node_height: float = 0.30
     max_node_width: float = 0.80  # Maximum node width (based on coverage)
-    max_node_height: float = 0.80  # Maximum node height
+    max_node_height: float = 0.80
 
-    # =========================
-    # Font Sizes
-    # =========================
     rule_label_fontsize: float = 18.0  # Rule labels (r_i)
     metrics_fontsize: float = 10.0  # cov/conf/supp block
-    edge_fontsize: float = 8.0  # Edge counts
+    edge_fontsize: float = 8.0
     subscript_fontsize: float = 10.0  # Subscript size for a_i, r_i
 
     condition_label_fontsize: float = 18.0  # Condition labels
 
-    # =========================
-    # General Label Positioning
-    # =========================
     labeldistance: str = "1.5"  # Distance for edge count labels
     minlen: str = "2"  # Minimum edge length (affects layout spacing)
 
-    # =========================
-    # Rule Label Positioning (r_i)
-    # =========================
     rule_id_labeldistance: str = "2.2"  # Base distance (static fallback)
     rule_id_labelangle: str = "270"  # Default direction (below node)
 
-    # Adaptive positioning (based on node size + label length)
+    # adaptive distance
     rule_id_labeldistance_base: float = 1.8
     rule_id_labeldistance_node_factor: float = 1.2
     rule_id_labeldistance_label_factor: float = 0.18
     rule_id_labeldistance_max: float = 5.0
 
-    # =========================
-    # Rule Metrics Positioning
-    # =========================
     rule_metrics_labeldistance: str = "5.5"  # Distance of cov/conf/supp block
 
-    # =========================
-    # Condition Label Positioning
-    # =========================
     condition_labelangle: str = "50"  # Default angle (single condition)
     condition_multiline_labelangle: str = "85"  # Angle for stacked conditions (vertical)
 
     condition_labeldistance: str = "1.3"  # Static fallback distance
 
-    # Adaptive positioning (main mechanism)
+    # adaptive distance
     condition_labeldistance_base: float = 2.0
     condition_labeldistance_node_factor: float = 0.8
     condition_labeldistance_label_factor: float = 0.45
@@ -139,31 +115,16 @@ class RuleLatConfig:
     condition_single_on_rule_labeldistance_extra: float = 1.4  # Push away from rule node
     condition_single_on_rule_labelangle: str = "90"  # Move upward
 
-    # Multi-condition + rule node (already works well → minimal adjustment)
+    # stacked conditions on a rule node
     condition_multiline_on_rule_labeldistance_extra: float = 0.0
     condition_multiline_on_rule_labelangle: str = "90"
 
-    # =========================
-    # Condition Formatting
-    # =========================
     condition_digits: int = 1  # Decimal precision for real conditions
     stack_condition_labels: bool = False  # Stack multiple conditions vertically
 
-    # =========================
-    # Condition Representation
-    # =========================
     show_condition_ids: bool = True
-    # True  → show a₁, a₂, ...
-    # False → show full condition text (may clutter the graph)
 
-    # =========================
-    # Data Handling
-    # =========================
     print_all_classes: bool = False
-    # If True:
-    #   n_samples treated as vector → preserves per-class counts
-    # If False:
-    #   total counts are used
 
 
 @dataclass
@@ -449,6 +410,12 @@ def build_rulelat(
         class_of_interest: Optional[Any] = None,
         config: Optional[RuleLatConfig] = None,
 ) -> RuleLatArtifacts:
+    """Build the RuleLat graph of a fitted estimator.
+
+    ``class_of_interest`` restricts the lattice to the rules predicting that
+    class. Returns the Graphviz graph together with the rule and condition
+    maps and the formal context.
+    """
     _validate_estimator(estimator)
     config = config or RuleLatConfig()
 
@@ -572,8 +539,6 @@ def build_rulelat(
             node_attrs["fontcolor"] = "white"
             node_attrs["fontsize"] = "13"
 
-        # dot.node(name, _attributes=node_attrs)
-
         node_label = ""
 
         if is_class_node:
@@ -686,16 +651,6 @@ def build_rulelat(
                     name,
                     name,
                     taillabel=condition_label,
-                    # taillabel=_make_object_label(
-                    # [
-                    #     _make_subscript_label(str(x), config.subscript_fontsize)
-                    #     for x in non_class_props
-                    # ]
-                    #     [
-                    #         _format_condition_label(x, condition_map, config)
-                    #         for x in non_class_props
-                    #     ]
-                    # ),
                     labelangle=condition_labelangle,
                     labeldistance=condition_labeldistance,
                     color="transparent",
@@ -732,6 +687,7 @@ def render_rulelat(
         class_of_interest: Optional[Any] = None,
         config: Optional[RuleLatConfig] = None,
 ):
+    """Return the Graphviz graph built by :func:`build_rulelat`."""
     return build_rulelat(
         estimator=estimator,
         class_of_interest=class_of_interest,
@@ -747,6 +703,8 @@ def save_rulelat(
         cleanup: bool = True,
         format: Optional[str] = None,
 ) -> Path:
+    """Render the RuleLat graph to ``filepath`` (format from ``format`` or
+    ``config.format``) and return the path of the written file."""
     config = config or RuleLatConfig()
     artifacts = build_rulelat(
         estimator=estimator,
@@ -767,6 +725,7 @@ def save_rulelat(
 
 
 def save_condition_map_from_artifacts(artifacts, filepath: str | Path) -> Path:
+    """Write the map from condition ids (a_i) to condition text as JSON."""
     filepath = Path(filepath)
 
     output = {

@@ -14,14 +14,12 @@ The module structure is the following:
 """
 
 # Authors: Josue Obregon <jobregon@seoultech.ac.kr>
-#
-#
 # License: MIT
 
 import copy
 import time
+from collections import Counter
 from abc import abstractmethod, ABCMeta
-from ast import literal_eval
 from math import sqrt
 from operator import attrgetter
 
@@ -45,12 +43,8 @@ from sklearn.ensemble import GradientBoostingRegressor
 from rulecosi.rules import Rule, RuleSet
 from .rule_extraction import RuleExtractorFactory
 from .rule_heuristics_prob import RuleHeuristicsProb
-# Note: .rulelat is intentionally not imported here. It depends on
-# `graphviz` and `concepts`, which are optional. The to_rulelat /
-# save_rulelat methods import it lazily so users who never call those
-# methods don't need those packages installed.
+# .rulelat needs optional packages; it is imported in the RuleLat methods.
 
-from .helpers import normalize_probvec
 
 def _ensemble_type(ensemble):
     """ Return the ensemble type
@@ -114,14 +108,49 @@ def _statistical_error_estimate(N, e, z_alpha_half):
     return numerator / denominator
 
 
+_PAIR_COUNTS = ('pairs', 'empty_antecedent', 'bad_cache_hits',
+                'zero_coverage', 'filtered_coverage', 'filtered_confidence',
+                'good_cache_hits', 'rejected_coverage',
+                'rejected_confidence', 'rejected_both', 'accepted')
+
+
+class _StageClock:
+    """Wall and CPU seconds elapsed since the previous lap."""
+
+    def __init__(self):
+        self._wall = time.perf_counter()
+        self._cpu = time.process_time()
+
+    def lap(self):
+        wall, cpu = time.perf_counter(), time.process_time()
+        out = {'wall': wall - self._wall, 'cpu': cpu - self._cpu}
+        self._wall, self._cpu = wall, cpu
+        return out
+
+
+def _exact_condition_key(cond):
+    """Process-independent sort key of a Condition (exact threshold)."""
+    return (int(cond.att_index), cond.op.__name__, float(cond.value))
+
+
+def _exact_rule_key(rule):
+    """Process-independent sort key of a rule: sorted exact conditions
+    and the consequent. Cached on the rule until its antecedent changes."""
+    cached = rule.__dict__.get('_exact_key')
+    if cached is not None and cached[0] is rule.A:
+        return cached[1]
+    key = (tuple(sorted(_exact_condition_key(c[1]) for c in rule.A)),
+           str(np.ravel(rule.y).tolist()))
+    rule._exact_key = (rule.A, key)
+    return key
+
+
 # Estimation-mode presets and validation
 _EM_PRESETS = {
     'exact':  {'merge_filter': 'exact',  'merge_score': 'exact',
                'pessimistic':  'exact',  'seq_covering': 'exact'},
     'hybrid': {'merge_filter': 'approx', 'merge_score': 'approx',
                'pessimistic':  'approx', 'seq_covering': 'exact'},
-    'approx': {'merge_filter': 'approx', 'merge_score': 'approx',
-               'pessimistic':  'approx', 'seq_covering': 'approx'},
 }
 
 _EM_KEYS = ('merge_filter', 'merge_score', 'pessimistic', 'seq_covering')
@@ -130,9 +159,9 @@ _EM_KEYS = ('merge_filter', 'merge_score', 'pessimistic', 'seq_covering')
 def _resolve_estimation_mode(estimation_mode):
     """Validate and normalize the ``estimation_mode`` parameter.
 
-    Accepts either a preset string ('exact', 'hybrid', 'approx'), a dict
-    with all four keys, or None (which resolves to 'hybrid'). Returns a
-    dict with every key populated.
+    Accepts either a preset string ('exact', 'hybrid'), a dict with all
+    four keys, or None (which resolves to 'hybrid'). Returns a dict with
+    every key populated. Sequential covering is always exact.
     """
     if estimation_mode is None:
         return dict(_EM_PRESETS['hybrid'])
@@ -163,6 +192,9 @@ def _resolve_estimation_mode(estimation_mode):
                     f"estimation_mode['{k}'] must be 'exact' or 'approx', "
                     f"got {v!r}.")
             out[k] = v
+        if out['seq_covering'] != 'exact':
+            raise ValueError("estimation_mode['seq_covering'] must be "
+                             "'exact'.")
         return out
 
     raise TypeError(
@@ -194,9 +226,6 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
         self.column_names = column_names
         self.random_state = random_state
         self.verbose = verbose
-
-    def _more_tags(self):
-        return {'binary_only': True}
 
     def fit(self, X, y):
         """ Combine and simplify the decision trees from the base ensemble
@@ -387,10 +416,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         obtained from the truncated integer of n_estimators * ealry_stop.
 
     metric: string, default='f1'
-        Metric that is optimized in the combination process. The default is
-        f1. Other accepted measures are:
-         - 'roc_auc' for AUC under the ROC curve
-         - 'accuracy' for Accuracy
+        Metric that is optimized in the combination process: 'f1' (macro
+        F-measure) or 'accuracy'. Other values are treated as 'f1'.
 
     rule_order: string, default 'supp'
         Defines the way in the rules are ordered on each iteration. 'cov' order
@@ -414,38 +441,59 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
         Preset strings:
 
-        - 'exact':  All toggles set to 'exact'. This reproduces the
-          behavior of RC+ (RuleCOSI+). In this mode ``nb_alpha`` is
-          ignored, and ``tau``/``mix_n0`` only affect rule posteriors if
-          leaf-informed smoothing is triggered with tau > 0.
-        - 'hybrid': RCProb default. Cheap approximation during rule merging
-          and pessimistic-error generalization, exact empirical counting
-          in sequential covering.
-        - 'approx': All toggles 'approx'. Fastest but most lossy; provided
-          for ablation studies, not recommended as a production setting.
+        - 'exact':  All toggles set to 'exact' (RuleCOSI+). ``nb_alpha``,
+          ``tau`` and ``mix_n0`` only affect the 'mixture' probabilities.
+        - 'hybrid': RCProb default. Naive Bayes approximation during rule
+          merging and pessimistic-error generalization, exact counting in
+          sequential covering.
 
         Fine-grained dict (all four keys required):
 
             {'merge_filter':  'exact' | 'approx',
              'merge_score':   'exact' | 'approx',
              'pessimistic':   'exact' | 'approx',
-             'seq_covering':  'exact' | 'approx'}
+             'seq_covering':  'exact'}
 
         - merge_filter: early rejection rule used during rule merging.
           'approx' uses an inexpensive upper bound on intersection coverage
           (min(n1, n2) / N) plus the NB posterior confidence; 'exact'
           materializes the intersection bitset and popcounts before
-          rejecting.
+          rejecting. In both cases a candidate whose intersection is empty
+          is discarded.
         - merge_score: how surviving merge candidates are scored. 'approx'
           writes the NB posterior into conf and the independence-product
           estimate into cov; 'exact' performs the bitset AND and popcount.
         - pessimistic: how rule statistics are computed inside the
           generalization loop's pessimistic error estimate.
-        - seq_covering: how rules are scored during sequential covering.
-          'approx' effectively skips per-iteration masking and judges
-          rules against their carried (possibly approximate) stats; it is
-          provided mainly for ablation studies and is not recommended as
-          a production setting.
+        - seq_covering: sequential covering always uses exact counts on
+          the records not yet covered.
+
+    rule_proba: {'ensemble', 'empirical', 'mixture'} or None, default=None
+        Probability vector of each rule returned by ``predict_proba``.
+        'ensemble' is the RuleCOSI+ vector: the class distribution of the
+        source leaf, averaged when two rules are merged. 'empirical' is the
+        class frequency of the covered training records. 'mixture' is the
+        RCProb mixture of the Naive Bayes estimate and the m-estimate whose
+        prior is the ensemble's mean prediction over the covered training
+        records (uses nb_alpha, tau and mix_n0). None gives 'ensemble' when
+        every estimation_mode toggle is 'exact' and 'mixture' otherwise.
+        All three vectors are stored on the fitted rules, so
+        ``predict_proba(X, proba_kind=...)`` can return any of them. The
+        choice does not change the selected rules.
+
+    nb_alpha: float, default=1.0
+        Additive smoothing strength (eta) of the Naive Bayes prior and
+        atomic likelihoods.
+
+    tau: float, default=0.0
+        Prior strength of the m-estimate in the 'mixture' probabilities.
+
+    mix_n0: float, default=50.0
+        Support at which the Naive Bayes estimate and the m-estimate get
+        equal weight in the 'mixture' probabilities.
+
+    eps: float, default=1e-6
+        Split thresholds with absolute value below eps are set to +/-eps.
 
     inference_mode: str, default="decision_list"
         Inference strategy used by the fitted ruleset. 'decision_list' fires
@@ -496,6 +544,37 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         Time spent for the ensemble training. If the ensemble was already
         trained, this is 0.
 
+    rule_proba_time_ : float
+        Time spent computing the probability vectors of the final rules.
+
+    search_stats_ : dict
+        Counts and timings of the search, JSON-serializable. Keys:
+
+        - 'n_rulesets': number of rulesets extracted from the ensemble.
+        - 'n_rules_extracted': number of rules of each extracted ruleset.
+        - 'initial': rules of the first ruleset before and after
+          generalization.
+        - 'iterations': one record per combination step with the
+          numbers of rules of both rulesets, the maximum number of pairs
+          (their product), the pairs with an empty antecedent, the merged
+          antecedents found in the bad set, those with zero coverage,
+          those rejected by the approximate merge filter for coverage or
+          for confidence (hybrid and approx modes), those found in the good
+          set, those rejected for coverage only,
+          confidence only or both, the new accepted combinations, the
+          duplicated combined rules, the rules after combination,
+          sequential covering and generalization, the metric of the
+          combined and of the kept ruleset, whether the combined ruleset
+          was kept, the sizes of the good and bad sets, and the wall and
+          CPU seconds of each stage.
+        - 'totals': sums of the counts over the iterations.
+        - 'stages': wall and CPU seconds of extraction, initial
+          simplification, combination loop, finalization and rule
+          probabilities.
+        - 'stop_reason': 'completed', 'early_stop' or 'perfect_metric'.
+        - 'n_rules_final': rules of the final ruleset, default rule
+          included.
+
 
     References
     ----------
@@ -536,10 +615,11 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                  rule_order='supp',
                  sort_by_class=None,
                  estimation_mode=None,
-                 inference_mode: str = "decision_list",  # "decision_list" or "aggregate"
+                 inference_mode: str = "decision_list",
                  nb_alpha: float = 1.0,
                  tau: float = 0.0,
                  mix_n0: float = 50.0,
+                 rule_proba=None,
                  eps=1e-6,
                  column_names=None,
                  random_state=None,
@@ -567,6 +647,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self.nb_alpha = nb_alpha
         self.tau = tau
         self.mix_n0 = mix_n0
+        self.rule_proba = rule_proba
 
     def fit(self, X, y):
         """ Combine and simplify the decision trees from the base ensemble
@@ -604,14 +685,15 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self.combination_time_ = None
         self.n_combinations_ = None
         self.ensemble_training_time_ = None
+        self.search_stats_ = None
+        self._iter_counts = Counter()
 
-        # Check that X and y have correct shape
         if self.column_names is None:
             if isinstance(X, pd.DataFrame):
                 self.column_names = X.columns
         X, y = check_X_y(X, y)
+        self.n_features_in_ = X.shape[1]
 
-        # Store the classes seen during fit
         self.classes_ = unique_labels(y)
 
         self.alpha_half_ = st.norm.ppf(1 - (self.c / 2))
@@ -627,7 +709,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             self.X_ = x
             self.y_ = y
 
-        # add rule ordering funcionality (2023.03.30)
         self._sorting_list = ['cov', 'conf', 'supp']
         self._sorting_list.remove(self.rule_order)
         self._sorting_list.insert(0, self.rule_order)
@@ -681,8 +762,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     f' in {self.ensemble_training_time_} seconds.')
 
         start_time = time.time()
+        clock = _StageClock()
 
-        # First step is extract the rules
         self._rule_extractor = RuleExtractorFactory.get_rule_extractor(
             self.base_ensemble_, self.column_names,
             self.classes_, self.X_, self.y_, self.eps, self.inference_mode)
@@ -693,11 +774,26 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self.original_rulesets_, \
         self._global_condition_map = self._rule_extractor.extract_rules()
         processed_rulesets = copy.deepcopy(self.original_rulesets_)
+        stats = {
+            'n_rulesets': len(processed_rulesets),
+            'n_rules_extracted': [len(rs.rules) for rs in processed_rulesets],
+            'stages': {'extraction': clock.lap()},
+            'iterations': [],
+        }
 
-        # Resolve estimation_mode once, validating at fit time.
         self._em = _resolve_estimation_mode(self.estimation_mode)
+        if self.rule_proba is None:
+            all_exact = all(v == 'exact' for v in self._em.values())
+            self.rule_proba_ = 'ensemble' if all_exact else 'mixture'
+        elif self.rule_proba in ('ensemble', 'empirical', 'mixture'):
+            self.rule_proba_ = self.rule_proba
+        else:
+            raise ValueError("rule_proba must be None, 'ensemble', "
+                             f"'empirical' or 'mixture', got "
+                             f"{self.rule_proba!r}.")
         if self.verbose > 0:
-            print(f'Estimation mode resolved: {self._em}')
+            print(f'Estimation mode resolved: {self._em}, '
+                  f'rule_proba: {self.rule_proba_}')
 
         self._rule_heuristics = RuleHeuristicsProb(
             X=self.X_, y=self.y_,
@@ -711,7 +807,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             em_merge_filter=self._em['merge_filter'],
             em_merge_score=self._em['merge_score'],
             em_pessimistic=self._em['pessimistic'],
-            em_seq_covering=self._em['seq_covering'],
         )
         if self.verbose > 0:
             print(f'Initializing sets and computing condition map...')
@@ -731,6 +826,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                 ruleset, recompute=True)
         self.simplified_ruleset_ = processed_rulesets[0]
 
+        n_before = len(self.simplified_ruleset_.rules)
         self._simplify_rulesets(
             self.simplified_ruleset_)
         y_pred = self._add_default_rule(self.simplified_ruleset_)
@@ -738,6 +834,13 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                                                          self.y_,
                                                          self.metric)
         self.simplified_ruleset_.rules.pop()
+        stats['initial'] = {
+            'n_rules': n_before,
+            'n_after_generalization': len(self.simplified_ruleset_.rules),
+            'metric': float(self.simplified_ruleset_.metric(self.metric)),
+        }
+        stats['stages']['initial_simplification'] = clock.lap()
+        stop_reason = 'completed'
 
         self.n_combinations_ = 0
 
@@ -756,41 +859,72 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                     f'{self.metric}: '
                     f'{self.simplified_ruleset_.metric(self.metric)}')
         for i in range(1, len(processed_rulesets)):
-            # combine the rules
+            n_current = len(self.simplified_ruleset_.rules)
+            n_new = len(processed_rulesets[i].rules)
+            it = {'iteration': i,
+                  'n_rules_current': n_current,
+                  'n_rules_new': n_new,
+                  'max_pairs': n_current * n_new}
+            self._iter_counts = Counter()
+            step_clock = _StageClock()
             combined_rules = self._combine_rulesets(self.simplified_ruleset_,
                                                     processed_rulesets[i])
+            it.update({k: self._iter_counts[k] for k in _PAIR_COUNTS})
+            it['n_rules_combined'] = len(combined_rules.rules)
+            it['n_duplicates'] = (self._iter_counts['good_cache_hits']
+                                  + self._iter_counts['accepted']
+                                  - len(combined_rules.rules))
+            it['time_combine'] = step_clock.lap()
 
             if self.verbose > 1:
                 print(f'Iteration{i}:')
                 print(
                     f'\tCombined rules size: {len(combined_rules.rules)} rules')
-            # prune inaccurate rules
             self._sequential_covering_pruning(combined_rules)
+            it['n_after_seq_covering'] = len(combined_rules.rules)
+            it['time_seq_covering'] = step_clock.lap()
             if self.verbose > 1:
                 print(
                     f'\tSequential covering pruned rules size: '
                     f'{len(combined_rules.rules)} rules')
 
-            # simplify rules
             self._simplify_rulesets(combined_rules)
+            it['n_after_generalization'] = len(combined_rules.rules)
+            it['time_generalization'] = step_clock.lap()
+            it['good_set_size'] = len(self._good_combinations)
+            it['bad_set_size'] = len(self._bad_combinations)
             if self.verbose > 1:
                 print(
                     f'\tSimplified rules size: '
                     f'{len(combined_rules.rules)} rules')
 
-            # skip if the combined rules are empty
             if len(combined_rules.rules) == 0:
+                it.update(skipped=True, metric_combined=None,
+                          metric_kept=float(
+                              self.simplified_ruleset_.metric(self.metric)),
+                          combined_kept=False, time_evaluation=None)
+                stats['iterations'].append(it)
                 if self.verbose > 1:
                     print(f'\tCombined rules are empty, skipping iteration.')
                 continue
 
             self.simplified_ruleset_, best_ruleset = self._evaluate_combinations(
                 self.simplified_ruleset_, combined_rules)
+            it.update(skipped=False,
+                      metric_combined=float(combined_rules.metric(self.metric)),
+                      metric_kept=float(
+                          self.simplified_ruleset_.metric(self.metric)),
+                      combined_kept=(best_ruleset == 'comb'),
+                      time_evaluation=step_clock.lap())
+            stats['iterations'].append(it)
 
             if self._early_stop_cnt >= early_stop:
+                stop_reason = 'early_stop'
                 break
             if self.simplified_ruleset_.metric() == 1:
+                stop_reason = 'perfect_metric'
                 break
+        stats['stages']['combination_loop'] = clock.lap()
 
         self.simplified_ruleset_.rules[:] = [rule for rule in
                                              self.simplified_ruleset_.rules
@@ -802,6 +936,19 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self.simplified_ruleset_.prune_condition_map()
         end_time = time.time()
         self.combination_time_ = end_time - start_time
+        stats['stages']['finalization'] = clock.lap()
+
+        start_time = time.time()
+        self._attach_rule_probabilities()
+        self.rule_proba_time_ = time.time() - start_time
+        stats['stages']['rule_proba'] = clock.lap()
+
+        stats['totals'] = {
+            k: int(sum(it[k] for it in stats['iterations']))
+            for k in _PAIR_COUNTS + ('n_duplicates',)}
+        stats['stop_reason'] = stop_reason
+        stats['n_rules_final'] = len(self.simplified_ruleset_.rules)
+        self.search_stats_ = stats
         if self.verbose > 0:
             print(
                 f'R size: {len(self.simplified_ruleset_.rules)}, {self.metric}:'
@@ -809,8 +956,39 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
         return self
 
-    def _more_tags(self):
-        return {'binary_only': True}
+    def _attach_rule_probabilities(self):
+        """ Store the 'ensemble', 'empirical' and 'mixture' probability
+        vectors of every final rule in ``rule.proba_`` and set its
+        ``class_dist`` to the one selected by ``rule_proba``. All vectors are
+        floored at eps and renormalized. The default rule keeps the class
+        distribution of the uncovered training records for every kind."""
+        floor = self._rule_heuristics.eps
+
+        def _floor(v):
+            v = np.clip(np.asarray(v, dtype=float), floor, 1.0)
+            return v / v.sum()
+
+        # prior of the m-estimate: the ensemble's mean prediction over the
+        # training records covered by the rule
+        ens_proba = np.asarray(self.base_ensemble_.predict_proba(self.X_),
+                               dtype=float)
+        for rule in self.simplified_ruleset_.rules:
+            if len(rule.A) == 0:
+                rule.class_dist = _floor(rule.class_dist)
+                continue
+            _, covered = rule.predict(self.X_)
+            q_r = ens_proba[covered].mean(axis=0) if covered.any() else None
+            rule.local_class_dist = q_r
+            probas, _ = self._rule_heuristics.rule_probabilities(rule, q_r=q_r)
+            for kind in ('ensemble', 'empirical', 'mixture'):
+                if kind in probas:
+                    rule.proba_[kind] = _floor(probas[kind])
+            rule.class_dist = rule.proba_[self.rule_proba_]
+
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.classifier_tags.multi_class = True
+        return tags
 
     def predict(self, X):
         """ Predict classes for X.
@@ -830,20 +1008,17 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             The predicted class. The class with the highest value in the class
             distribution of the fired rule.
         """
-        # Check is fit had been called
         check_is_fitted(self)
 
-        # Input validation
         X = check_array(X)
         if self.X_.shape[1] != X.shape[1]:
             raise ValueError(
-                f"X contains {X.shape[1]} features, but RuleCOSIClassifier was"
-                f" fitted with {self.X_.shape[1]}."
-            )
+                f"X has {X.shape[1]} features, but RuleCOSIClassifier is "
+                f"expecting {self.X_.shape[1]} features as input.")
 
         return self.simplified_ruleset_.predict(X)
 
-    def predict_proba(self, X):
+    def predict_proba(self, X, proba_kind=None):
         """Predict class probabilities for X.
 
         The predicted class probabilities of an input sample is obtained from
@@ -854,23 +1029,25 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         X : array-like, shape (n_samples, n_features)
             The input samples.
 
+        proba_kind : None, 'ensemble', 'empirical' or 'mixture'
+            Rule probability vector to use. None uses the vector selected by
+            ``rule_proba`` at fit time. The default rule always returns the
+            class distribution of the training records left uncovered.
+
         Returns
         -------
         p : ndarray of shape (n_samples, n_classes)
             The class probabilities of the input samples. The order of
             outputs is the same of that of the :term:`classes_` attribute.
         """
-        # Check is fit had been called
         check_is_fitted(self)
 
-        # Input validation
         X = check_array(X)
         if self.X_.shape[1] != X.shape[1]:
             raise ValueError(
-                f"X contains {X.shape[1]} features, but RuleCOSIClassifier was"
-                f" fitted with {self.X_.shape[1]}."
-            )
-        return self.simplified_ruleset_.predict_proba(X)
+                f"X has {X.shape[1]} features, but RuleCOSIClassifier is "
+                f"expecting {self.X_.shape[1]} features as input.")
+        return self.simplified_ruleset_.predict_proba(X, proba_kind=proba_kind)
 
     def _initialize_sets(self):
         """ Initialize the sets that are going to be used during the
@@ -951,15 +1128,11 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         att_op_list = np.array(att_op_list, dtype=object)
         att_op_list = att_op_list[att_op_list[:, 0].argsort()]
 
-        # Second part is to remove opposite operator
-        # conditions (e.g. att1>=5  att1<5)
-        # create list for removing opposite conditions
+        # conditions on the same attribute with opposite operators
+        # (e.g. att1 >= 5 and att1 < 5): keep the one with the highest support
         dict_opp_cond = {
             i[0]: att_op_list[(att_op_list == i[0]).nonzero()[0]][:, 2]
             for i in att_op_list}
-        # create generator to traverse just conditions with the same att_index
-        # and different operator that appear
-        # more than once
         gen_opp_cond = ((att, conds) for (att, conds) in dict_opp_cond.items()
                         if len(conds) > 1)
         for (_, conds) in gen_opp_cond:
@@ -971,9 +1144,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                           for id_
                           in conds]
             best_condition = max(list_conds, key=lambda item: item[1])
-            list_conds.remove(
-                best_condition)  # remove the edge condition of the box from
-            # the list so it will remain
+            list_conds.remove(best_condition)
             [conditions.remove((cond[0], self._global_condition_map[cond[0]]))
              for cond in list_conds]
         return frozenset(conditions)
@@ -986,25 +1157,14 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         if len(ruleset.rules) == 0:
             return
 
-        ruleset.rules.sort(key=lambda rule: (-1 * len(rule.A), rule.str))
+        # the rule string rounds thresholds; ties are broken on exact values
+        ruleset.rules.sort(key=lambda rule: (-1 * len(rule.A), rule.str,
+                                             _exact_rule_key(rule)))
         for attr in self._sorting_list:
             ruleset.rules.sort(key=attrgetter(attr), reverse=True)
 
         if self.sort_by_class is not None:
             ruleset.rules.sort(key=lambda rule: self.sort_by_class.index(rule.y.item()))
-        # if self.rule_order == 'cov':
-        #     ruleset.rules.sort(key=lambda rule: (rule.cov, rule.conf, rule.supp,
-        #                                          -1 * len(rule.A),
-        #                                          rule.str), reverse=True)
-        #
-        # elif self.rule_order == 'conf':
-        #     ruleset.rules.sort(key=lambda rule: (rule.conf, rule.cov, rule.supp,
-        #                                          -1 * len(rule.A),
-        #                                          rule.str), reverse=True)
-        # elif self.rule_order == 'supp':
-        #     ruleset.rules.sort(key=lambda rule: (rule.supp, rule.conf, rule.cov,
-        #                                          -1 * len(rule.A),
-        #                                          rule.str), reverse=True)
 
     def _combine_rulesets(self, ruleset1, ruleset2):
         """ Combine all the rules belonging to ruleset1 and ruleset2 using
@@ -1035,29 +1195,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         self._sort_ruleset(combined_rules)
 
 
-        # per_class_keep = 150  # e.g., 50
-        # max_keep = per_class_keep*len(self.classes_)  # e.g., 200
-        #
-        # if (max_keep is not None and max_keep > 0) or (per_class_keep is not None and per_class_keep > 0):
-        #     kept = []
-        #     if per_class_keep is not None and per_class_keep > 0:
-        #         # keep top rules per predicted class (rule.y looks like [class_label])
-        #         counts = {c: 0 for c in self.classes_}
-        #         for r in list(combined_rules):
-        #             cls = r.y[0]
-        #             if counts.get(cls, 0) < per_class_keep:
-        #                 kept.append(r)
-        #                 counts[cls] = counts.get(cls, 0) + 1
-        #         # now apply global cap if needed
-        #         if max_keep is not None and max_keep > 0 and len(kept) > max_keep:
-        #             kept = kept[:max_keep]
-        #     else:
-        #         kept = list(combined_rules)[:max_keep]
-        #
-        #     combined_rules = RuleSet(kept, self._global_condition_map, classes=self.classes_)
-
-
-        # print(len(combined_rules.rules))
         return combined_rules
 
     def _combine_sliced_rulesets(self, s_ruleset1, s_ruleset2):
@@ -1071,41 +1208,46 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
          s_ruleset2
         """
         combined_rules = set()
+        counts = self._iter_counts
+        counts['pairs'] += len(s_ruleset1) * len(s_ruleset2)
 
         for r1 in s_ruleset1:
             for r2 in s_ruleset2:
                 if len(r1.A) == 0 or len(r2.A) == 0:
+                    counts['empty_antecedent'] += 1
                     continue
-                # Thresholds are always passed: combine_heuristics decides
-                # internally how to use them based on em_merge_filter.
+
+                # merge and simplify the antecedents
+                merged_A = self._simplify_conditions(set(r1.A.union(r2.A)))
+
+                if merged_A in self._bad_combinations:
+                    counts['bad_cache_hits'] += 1
+                    continue
+
                 heuristics_dict = self._rule_heuristics.combine_heuristics(
                     r1.heuristics_dict,
                     r2.heuristics_dict,
                     cov_threshold=self.cov_threshold,
                     conf_threshold=self.conf_threshold,
+                    cond_ids=frozenset(int(c[0]) for c in merged_A),
                 )
 
-                r1_AUr2_A = set(r1.A.union(r2.A))
-
                 if heuristics_dict['cov'] == 0:
-                    self._bad_combinations.add(frozenset(r1_AUr2_A))
+                    reason = heuristics_dict.get('rejected_by')
+                    counts['zero_coverage' if reason is None
+                           else 'filtered_' + reason] += 1
+                    self._bad_combinations.add(merged_A)
                     continue
 
-                if frozenset(r1_AUr2_A) in self._bad_combinations:
-                    continue
+                self.n_combinations_ += 1
 
-                self.n_combinations_ += 1  # count the actual
-                # number of combinations
-
-                # create the new rule and compute class distribution
-                # and predicted class
                 weight = None
 
                 if self._weights is None:
-                    ens_class_dist = np.mean(
-                        [r1.ens_class_dist, r2.ens_class_dist],
-                        axis=0).reshape(
-                        (len(self.classes_),))
+                    ens_class_dist = (
+                        (np.asarray(r1.ens_class_dist, dtype=float)
+                         + np.asarray(r2.ens_class_dist, dtype=float)) / 2
+                    ).reshape((len(self.classes_),))
                 else:
                     ens_class_dist = np.average(
                         [r1.ens_class_dist, r2.ens_class_dist],
@@ -1117,32 +1259,38 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                 logit_score = 0
 
                 class_dist = ens_class_dist
-                combined_prior = normalize_probvec(r1.local_class_dist * r2.local_class_dist)
 
                 y_class_index = np.argmax(class_dist).item()
                 y = np.array([self.classes_[y_class_index]])
 
-                new_rule = Rule(frozenset(r1_AUr2_A),
+                new_rule = Rule(merged_A,
                                 class_dist=class_dist,
                                 ens_class_dist=ens_class_dist,
-                                local_class_dist=combined_prior,
-                                # rule_class_dist,
                                 logit_score=logit_score, y=y,
                                 y_class_index=y_class_index,
                                 classes=self.classes_, weight=weight)
 
                 if new_rule in self._good_combinations:
-                    heuristics_dict = self._good_combinations[new_rule]
-                    new_rule.set_heuristics(heuristics_dict)
+                    counts['good_cache_hits'] += 1
+                    new_rule.set_heuristics(self._good_combinations[new_rule])
                     combined_rules.add(new_rule)
+                    continue
+
+                new_rule.set_heuristics(heuristics_dict)
+                conf_ok = new_rule.conf > self.conf_threshold
+                cov_ok = new_rule.cov > self.cov_threshold
+                if conf_ok and cov_ok:
+                    counts['accepted'] += 1
+                    combined_rules.add(new_rule)
+                    self._good_combinations[new_rule] = heuristics_dict
                 else:
-                    new_rule.set_heuristics(heuristics_dict)
-                    if new_rule.conf > self.conf_threshold and \
-                            new_rule.cov > self.cov_threshold:
-                        combined_rules.add(new_rule)
-                        self._good_combinations[new_rule] = heuristics_dict
+                    if not cov_ok and not conf_ok:
+                        counts['rejected_both'] += 1
+                    elif not cov_ok:
+                        counts['rejected_coverage'] += 1
                     else:
-                        self._bad_combinations.add(frozenset(r1_AUr2_A))
+                        counts['rejected_confidence'] += 1
+                    self._bad_combinations.add(merged_A)
 
         return combined_rules
 
@@ -1159,85 +1307,32 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
         :return: return the set of conditions with no redundancy
         """
-        cond_map = self._global_condition_map  # just for readability
-        # Group the condition ids by (attribute index, operator name).
-        # An earlier version built an (n, 2) object array and compared it
-        # against the 2-tuple key; NumPy broadcast that tuple along the
-        # array's 2-wide last axis instead of matching rows, so no group
-        # was ever found and this method silently returned its input.
+        cond_map = self._global_condition_map
+        # group the condition ids by (attribute index, operator)
         groups = {}
         for cond_id, cond in conditions:
             key = (cond.att_index, cond.op.__name__)
             groups.setdefault(key, []).append(cond_id)
+        if len(groups) == len(conditions):
+            return frozenset(conditions)
 
-        # Traverse only the groups that appear more than once, that is,
-        # the attribute/operator pairs that carry a redundancy.
         for (_att_index, op_name), cond_ids in groups.items():
             if len(cond_ids) < 2:
                 continue
             list_conds = {cond_map[int(id_)] for id_ in cond_ids}
-            # Keep the condition at the edge of the box: the smallest
-            # upper bound, or the largest lower bound. Bounds in opposite
-            # directions on the same attribute describe an interval and
-            # are grouped separately, so both survive.
+            # keep the tightest bound
             if op_name in ['lt', 'le']:
                 edge_condition = min(list_conds, key=lambda item: item.value)
             elif op_name in ['gt', 'ge']:
                 edge_condition = max(list_conds, key=lambda item: item.value)
             else:
                 continue
-            # Remove the edge condition from the list, so it will remain
             list_conds.discard(edge_condition)
             for cond in list_conds:
                 conditions.discard((hash(cond), cond))
 
         return frozenset(conditions)
 
-    # def _simplify_conditions(self, conditions):
-    #     """ Remove redundant conditions of a single rule.
-    #
-    #     Redundant conditions are conditions with the same attribute and same
-    #     operator but different value.
-    #
-    #     For example: (att1 > 5) ^ (att1 > 10). In this case we keep the
-    #     second one because it contains the first one
-    #
-    #     :param conditions: set of conditions' ids
-    #
-    #     :return: return the set of conditions with no redundancy
-    #     """
-    #     cond_map = self._global_condition_map  # just for readability
-    #     # create list with this format ["(att_index, 'OPERATOR')", 'cond_id']
-    #     att_op_list = [
-    #         [(cond[1].att_index, cond[1].op.__name__), cond[0]]
-    #         for cond in conditions]
-    #     att_op_list = np.array(att_op_list, dtype=object)
-    #     # First part is to remove redundant conditions
-    #     # (e.g. att1>5 and att1> 10)
-    #     # create list for removing redundant conditions
-    #     dict_red_cond = {
-    #         i[0]: att_op_list[(att_op_list == i[0]).nonzero()[0]][:, 1]
-    #         for i in att_op_list}
-    #     # create generator to traverse just conditions with the same att_index
-    #     # and operator that appear more than once
-    #     gen_red_cond = ((att_op, conds) for (att_op, conds) in
-    #                     dict_red_cond.items() if len(conds) > 1)
-    #
-    #     for (att_op, conds) in gen_red_cond:
-    #         tup_att_op = literal_eval(att_op)
-    #         list_conds = {cond_map[int(id_)] for id_ in conds}
-    #         if tup_att_op[1] in ['lt', 'le']:
-    #             edge_condition = min(list_conds, key=lambda
-    #                 item: item.value)  # condition at the edge of the box
-    #         if tup_att_op[1] in ['gt', 'ge']:
-    #             edge_condition = max(list_conds, key=lambda item: item.value)
-    #         list_conds.remove(
-    #             edge_condition)  # remove the edge condition of the box from
-    #         # the list, so it will remain
-    #         # [conditions.remove(hash(cond)) for cond in list_conds]
-    #         [conditions.remove((hash(cond), cond)) for cond in list_conds]
-    #
-    #     return frozenset(conditions)
 
     def _sequential_covering_pruning(self, ruleset):
         """Reduce the size of the ruleset by removing meaningless rules.
@@ -1249,28 +1344,38 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         training set are covered, 2. all the rules on ruleset are used or 3.
         there is no rule that satisfies the coverage and accuracy constraints.
 
-        When ``self._em['seq_covering'] == 'approx'``, the per-iteration
-        masked recomputation of rule heuristics is skipped: rules are
-        evaluated against the stats they already carry. This is coarser
-        than the exact path because it ignores the shrinking uncovered
-        set, but it removes all bitset masking work from the inner loop.
 
         :param ruleset: ruleset R to be pruned
         :return:
         """
-        approx_seq = (self._em['seq_covering'] == 'approx')
+        rh = self._rule_heuristics
         return_ruleset = []
-        not_cov_samples = self._rule_heuristics.ones
+        prev_not_cov = None
+        not_cov_samples = rh.ones
         found_rule = True
         while len(
                 ruleset.rules) > 0 and \
-                self._rule_heuristics.bitarray_.get_number_ones(
-                    not_cov_samples) > 0 \
+                rh.bitarray_.get_number_ones(not_cov_samples) > 0 \
                 and found_rule:
 
-            if not approx_seq:
-                self._rule_heuristics.compute_rule_heuristics(ruleset,
-                                                              not_cov_samples)
+            if prev_not_cov is None:
+                rh.compute_rule_heuristics(ruleset, not_cov_samples)
+            else:
+                # only rules covering a record removed in the last round
+                # can change
+                newly_covered = prev_not_cov & ~not_cov_samples
+                for rule in ruleset.rules:
+                    if rh.bitarray_.get_number_ones(
+                            rule.heuristics_dict['cov_set'][-1]
+                            & newly_covered):
+                        rh.set_rule_heuristics(rule, not_cov_samples)
+            prev_not_cov = not_cov_samples
+            # coverage only shrinks: a rule at or below the threshold can
+            # never be selected
+            ruleset.rules[:] = [rule for rule in ruleset.rules
+                                if rule.cov > self.cov_threshold]
+            if not ruleset.rules:
+                break
             self._sort_ruleset(ruleset)
             found_rule = False
             for rule in ruleset:
@@ -1300,21 +1405,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             base_line_error = self._compute_pessimistic_error(rule.A,
                                                               rule.class_index)
 
-            # --- NEW: local cache for pessimistic error calls during simplification ---
-            # pe_cache = {}
-            #
-            # def _pe_cached(Aset):
-            #     # stable key: (class_index, sorted tuple of cond ids)
-            #     # cond is (id, Condition), we cache by id only
-            #     key = (int(rule.class_index), tuple(sorted(int(c[0]) for c in Aset)))
-            #     v = pe_cache.get(key)
-            #     if v is not None:
-            #         return v
-            #     v = self._compute_pessimistic_error(Aset, rule.class_index)
-            #     pe_cache[key] = v
-            #     return v
-            #
-            # base_line_error = _pe_cached(rule.A)
 
             min_error = 0
             while min_error <= base_line_error and len(rule.A) > 0 \
@@ -1325,14 +1415,9 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
                            cond[1].str)
                           for cond
                           in rule.A]
-                # errors = [(cond,
-                #            _pe_cached(rule.A.difference({cond})),
-                #            cond[1].str)
-                #           for cond
-                #           in rule.A]
 
-                min_error_tup = min(errors, key=lambda tup: (tup[1],
-                                                             tup[2]))
+                min_error_tup = min(errors, key=lambda tup: (
+                    tup[1], tup[2], _exact_condition_key(tup[0][1])))
 
                 min_error = min_error_tup[1]
                 if min_error <= base_line_error:
@@ -1400,10 +1485,32 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         if total_instances == 0:
             return 0
         else:
-            e = error_instances / total_instances  # totalInstances
+            e = error_instances / total_instances
 
         return 100 * _statistical_error_estimate(total_instances, e,
                                                  self.alpha_half_)
+
+    def _training_predictions(self, ruleset):
+        """ Decision-list predictions on the training set and the mask of
+        covered records, read from the rules' coverage bitsets; equivalent to
+        ``ruleset._predict(self.X_)``. If a rule has no stored coverage
+        bitset, the rules are evaluated on the data instead.
+        """
+        rh = self._rule_heuristics
+        if any(rule.heuristics_dict is None
+               or rule.heuristics_dict.get('cov_set') is None
+               for rule in ruleset.rules):
+            return ruleset._predict(self.X_)
+        n = self.X_.shape[0]
+        prediction = np.zeros((n, ruleset.y_shape), dtype=ruleset.class_type)
+        remaining = rh.ones
+        for rule in ruleset.rules:
+            newly = rule.heuristics_dict['cov_set'][-1] & remaining
+            if rh.bitarray_.get_number_ones(newly) == 0:
+                continue
+            prediction[rh.bitarray_.get_bool_array(newly)] = rule.y
+            remaining = remaining & ~newly
+        return prediction, ~rh.bitarray_.get_bool_array(remaining)
 
     def _add_default_rule(self, ruleset):
         """ Add a default rule at the end of the ruleset depending different
@@ -1412,7 +1519,7 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         :param ruleset: ruleset R to which the default rule will be added
         """
 
-        predictions, covered_instances = ruleset._predict(self.X_)
+        predictions, covered_instances = self._training_predictions(ruleset)
         not_cov_samples = ~covered_instances
 
         all_covered = False
@@ -1462,7 +1569,6 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         combined_rules.compute_class_perf_fast(y_pred, self.y_,
                                                self.metric)
 
-        # if rule_added:
         combined_rules.rules.pop()
 
         if combined_rules.metric(self.metric) > simplified_ruleset.metric(

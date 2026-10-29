@@ -2,6 +2,7 @@
 
 """
 
+import json
 import operator
 from functools import reduce
 
@@ -121,6 +122,67 @@ class RuleSet:
     def __iter__(self):
         return iter(self.rules)
 
+    def to_dict(self):
+        """ Return the ruleset as a dictionary of JSON-serializable values.
+
+        Rules keep their order, conditions their exact thresholds, and every
+        stored probability vector is included, so :meth:`from_dict` rebuilds a
+        ruleset with the same predictions and probabilities.
+        """
+        from ._version import __version__
+        classes = np.asarray(self.classes)
+        return {
+            'format': 'rulecosi.RuleSet',
+            'rulecosi_version': __version__,
+            'classes': classes.tolist(),
+            'inference_mode': self.inference_mode,
+            'f1_score': _to_builtin(self.f1_score),
+            'accuracy_score': _to_builtin(self.accuracy_score),
+            'roc_auc': _to_builtin(self.roc_auc),
+            'rules': [rule.to_dict() for rule in self.rules],
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        """ Build a ruleset from the output of :meth:`to_dict`."""
+        if d.get('format') != 'rulecosi.RuleSet':
+            raise ValueError("Not a serialized rulecosi RuleSet.")
+        classes = np.array(d['classes'])
+        rules = [Rule.from_dict(rd, classes) for rd in d['rules']]
+        condition_map = {cond_id: cond
+                         for rule in rules for cond_id, cond in rule.A}
+        ruleset = cls(rules, condition_map, classes=classes,
+                      inference_mode=d['inference_mode'])
+        ruleset.f1_score = d.get('f1_score', 0)
+        ruleset.accuracy_score = d.get('accuracy_score', 0)
+        ruleset.roc_auc = d.get('roc_auc', 0)
+        return ruleset
+
+    def to_json(self, path=None, indent=None):
+        """ Serialize the ruleset to JSON (see :meth:`to_dict`).
+
+        :param path: if given, the JSON is also written to this file.
+        :param indent: indentation passed to :func:`json.dumps`.
+        :return: the JSON string.
+        """
+        text = json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+        if path is not None:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        return text
+
+    @classmethod
+    def from_json(cls, source):
+        """ Load a ruleset written by :meth:`to_json`.
+
+        :param source: a JSON string or the path of a JSON file.
+        """
+        text = source.strip()
+        if not text.startswith('{'):
+            with open(source, encoding='utf-8') as f:
+                text = f.read()
+        return cls.from_dict(json.loads(text))
+
     def compute_interpretability_measures(self):
         """Compute the following interpretability measures:
 
@@ -237,23 +299,27 @@ class RuleSet:
             The predicted target values
         """
         return np.ravel(self._predict(X, proba=False, inference_mode=self.inference_mode)[0])
-        #return np.ravel(self._predict(X)[0])
 
-    def predict_proba(self, X):
+    def predict_proba(self, X, proba_kind=None):
         """ Make probability predictions for the input values in X.
 
          :param X: X : array-like, shape (n_samples, n_features)
              The input samples.
 
+         :param proba_kind: None, 'ensemble', 'empirical' or 'mixture'.
+             Which stored rule probability vector to return (see
+             :meth:`Rule.get_proba`). None uses each rule's active
+             ``class_dist``.
+
          :return:  ndarray of shape (n_samples, n_classes)
             The class probabilities of the input samples.
 
          """
-        return self._predict(X, proba=True, inference_mode=self.inference_mode)[0]
-        #return self._predict(X, proba=True)[0]
+        return self._predict(X, proba=True, inference_mode=self.inference_mode,
+                             proba_kind=proba_kind)[0]
 
-    #def _predict(self, X, proba=False):
-    def _predict(self, X, proba=False, inference_mode="decision_list"):
+    def _predict(self, X, proba=False, inference_mode="decision_list",
+                 proba_kind=None):
 
         """ Make predictions for the input values in X.
 
@@ -281,15 +347,11 @@ class RuleSet:
                 prediction = np.zeros((X.shape[0], self.y_shape),
                                       dtype=self.class_type)
 
-            covered_mask = np.zeros((X.shape[0],),
-                                    dtype=bool)  # records the records that are
-            # already covered by some rule
+            # records already covered by an earlier rule
+            covered_mask = np.zeros((X.shape[0],), dtype=bool)
             for i, rule in enumerate(self.rules):
-                r_pred, r_mask = rule.predict(X, proba=proba)
-                # update the covered_mask with the records covered by this rule
+                r_pred, r_mask = rule.predict(X, proba=proba, proba_kind=proba_kind)
                 remaining_covered_mask = ~covered_mask & r_mask
-                # and then update the predictions of the remaining uncovered cases
-                # with the covered records of this rule
                 prediction[remaining_covered_mask] = r_pred[remaining_covered_mask]
                 covered_mask = covered_mask | r_mask
                 if covered_mask.sum() == X.shape[0]:
@@ -299,7 +361,7 @@ class RuleSet:
         if inference_mode != "aggregate":
             raise ValueError(f"Unknown inference_mode: {inference_mode}")
 
-            # --- aggregate mode ---
+            # aggregate mode
         n = X.shape[0]
         K = self.classes.shape[0]
 
@@ -317,29 +379,29 @@ class RuleSet:
         if proba:
             proba_sum = np.zeros((n, K), dtype=float)
             for r in non_default_rules:
-                r_pred, r_mask = r.predict(X, proba=True)
+                r_pred, r_mask = r.predict(X, proba=True, proba_kind=proba_kind)
                 if r_mask.any():
                     proba_sum[r_mask] += r_pred[r_mask]
                     fired_any[r_mask] = True
 
             # if no rules fired: fall back to default if present else uniform
             if default_rule is not None:
-                d_pred, _ = default_rule.predict(X, proba=True)
+                d_pred, _ = default_rule.predict(X, proba=True, proba_kind=proba_kind)
                 proba_sum[~fired_any] = d_pred[~fired_any]
             else:
                 proba_sum[~fired_any] = 1.0 / K
 
-            # normalize rows (since we’re summing distributions)
+            # normalize rows
             row_sums = proba_sum.sum(axis=1, keepdims=True)
             row_sums[row_sums <= 0] = 1.0
             proba_sum = proba_sum / row_sums
             return proba_sum, (fired_any if default_rule is None else np.ones_like(fired_any, dtype=bool))
 
         # class prediction from aggregate proba
-        proba_pred, covered = self._predict(X, proba=True, inference_mode="aggregate")
+        proba_pred, covered = self._predict(X, proba=True, inference_mode="aggregate",
+                                             proba_kind=proba_kind)
         y_idx = np.argmax(proba_pred, axis=1)
         y_hat = self.classes[y_idx]
-        # shape consistency with your existing y_shape handling
         if self.y_shape == 1:
             y_hat = y_hat.reshape((n, 1)).astype(self.class_type)
         return y_hat, covered
@@ -432,6 +494,21 @@ class RuleSet:
             print(return_str)
 
 
+_Y_STR = {}
+
+
+def _y_str(y):
+    """str(y), cached per dtype, shape and value (numpy's array printer is
+    slow)."""
+    if not isinstance(y, np.ndarray) or y.dtype.hasobject:
+        return str(y)
+    key = (y.dtype.str, y.shape, y.tobytes())
+    text = _Y_STR.get(key)
+    if text is None:
+        text = _Y_STR[key] = str(y)
+    return text
+
+
 class Rule:
     """ Represents a single rule which has the form r: A -> y.
 
@@ -456,7 +533,7 @@ class Rule:
         else:
             self.n_samples = n_samples
 
-        self.A = conditions  # conditions
+        self.A = conditions
         self.class_dist = class_dist
         self.ens_class_dist = ens_class_dist
         self.local_class_dist = local_class_dist
@@ -470,13 +547,15 @@ class Rule:
         self.conf_mean = 0
         self.weight = weight
         self.heuristics_dict = None
+        # probability vectors by kind, set after fitting
+        self.proba_ = {}
 
         if len(self.A) == 0:
             string_repr = '( )'
         else:
             string_repr = ' ˄ '.join(
                 sorted([cond[1].str for cond in self.A]))
-        string_repr += ' → ' + str(self.y)
+        string_repr += ' → ' + _y_str(self.y)
         self.str = string_repr
 
     def __str__(self):
@@ -488,7 +567,7 @@ class Rule:
         else:
             string_repr = ' ˄ '.join(
                 sorted([cond[1].str for cond in self.A]))
-        string_repr += ' → ' + str(self.y)
+        string_repr += ' → ' + _y_str(self.y)
         self.str = string_repr
 
     def __repr__(self):
@@ -507,11 +586,44 @@ class Rule:
     def __hash__(self):
         return hash((self.A, tuple(self.y)))
 
-    def predict(self, X, proba=False):
+    PROBA_KINDS = ('ensemble', 'empirical', 'mixture')
+
+    def get_proba(self, kind=None):
+        """ Return the class probability vector of this rule.
+
+        :param kind: None returns the active ``class_dist`` (the one chosen
+            by ``rule_proba`` at fit time). 'ensemble' returns the
+            ensemble-derived vector (source-leaf distribution, averaged when
+            rules are merged, as in RuleCOSI+). 'empirical' returns the class
+            frequencies of the training records covered by the antecedent.
+            'mixture' returns the RCProb support-adaptive mixture.
+            The default rule (empty antecedent) returns its class_dist for
+            every kind.
+        """
+        if kind is None or len(self.A) == 0:
+            return self.class_dist
+        if kind not in self.PROBA_KINDS:
+            raise ValueError(f"proba kind must be None or one of "
+                             f"{self.PROBA_KINDS}, got {kind!r}.")
+        if kind == 'ensemble':
+            if 'ensemble' in self.proba_:
+                return self.proba_['ensemble']
+            if self.ens_class_dist is None:
+                raise ValueError("This rule has no ensemble-derived vector.")
+            return np.asarray(self.ens_class_dist, dtype=float).reshape(
+                (self.n_classes,))
+        if kind not in self.proba_:
+            raise ValueError(f"Rule probability of kind {kind!r} was not "
+                             f"computed for this rule.")
+        return self.proba_[kind]
+
+    def predict(self, X, proba=False, proba_kind=None):
         """ Make predictions for the input values in X.
 
         :param X: X : array-like, shape (n_samples, n_features)
             The input samples.
+
+        :param proba_kind: see :meth:`get_proba`; only used when proba=True.
 
         :param proba: boolean, default=False Determines if the predictions
         are the target values or target probability values.
@@ -526,15 +638,14 @@ class Rule:
         """
         mask = np.ones((X.shape[0]), dtype=bool)
 
-        # apply the and operator to all "satisfies _array" functions of
-        # the conditions of this rule
         if len(self.A) > 0:
             mask = reduce(operator.and_,
                           [cond[1].satisfies_array(X) for cond in
                            self.A])
         if proba:
-            prediction = np.zeros((X.shape[0], self.class_dist.shape[0]))
-            prediction[mask] = self.class_dist
+            vec = self.get_proba(proba_kind)
+            prediction = np.zeros((X.shape[0], vec.shape[0]))
+            prediction[mask] = vec
         else:
             prediction = np.zeros((X.shape[0], self.y.shape[0]),
                                   dtype=self.y.dtype)
@@ -564,17 +675,74 @@ class Rule:
         if condition not in self.A:
             self.A.add(condition)
 
+    def to_dict(self):
+        """ Return the rule as a dictionary of JSON-serializable values."""
+        conds = sorted((cond for _, cond in self.A),
+                       key=lambda c: (c.att_index, c.op.__name__, c.value))
+        return {
+            'conditions': [{'att_index': c.att_index,
+                            'att_name': str(c.att_name),
+                            'op': c.op.__name__,
+                            'value': float(c.value)} for c in conds],
+            'y': _to_builtin(self.y),
+            'class_index': _to_builtin(self.class_index),
+            'class_dist': _to_builtin(self.class_dist),
+            'ens_class_dist': _to_builtin(self.ens_class_dist),
+            'local_class_dist': _to_builtin(self.local_class_dist),
+            'proba': {k: _to_builtin(v) for k, v in self.proba_.items()},
+            'n_samples': _to_builtin(self.n_samples),
+            'cov': _to_builtin(self.cov),
+            'conf': _to_builtin(self.conf),
+            'conf_mean': _to_builtin(self.conf_mean),
+            'supp': _to_builtin(self.supp),
+            'weight': _to_builtin(self.weight),
+            'logit_score': _to_builtin(self.logit_score),
+        }
+
+    @classmethod
+    def from_dict(cls, d, classes):
+        """ Build a rule from the output of :meth:`to_dict`."""
+        classes = np.asarray(classes)
+
+        def arr(v):
+            return None if v is None else np.array(v, dtype=float)
+
+        conds = []
+        for c in d['conditions']:
+            cond = Condition(c['att_index'], getattr(operator, c['op']),
+                             c['value'], att_name=c['att_name'])
+            conds.append((hash(cond), cond))
+        rule = cls(frozenset(conds),
+                   class_dist=arr(d['class_dist']),
+                   ens_class_dist=arr(d['ens_class_dist']),
+                   local_class_dist=arr(d['local_class_dist']),
+                   logit_score=d['logit_score'],
+                   y=np.array(d['y'], dtype=classes.dtype),
+                   y_class_index=d['class_index'],
+                   n_samples=np.array(d['n_samples']),
+                   classes=classes, weight=d['weight'])
+        rule.proba_ = {k: arr(v) for k, v in d['proba'].items()}
+        rule.cov = d['cov']
+        rule.conf = d['conf']
+        rule.conf_mean = d['conf_mean']
+        rule.supp = d['supp']
+        return rule
+
     def set_heuristics(self, heuristics_dict, update_dict=True):
         if update_dict:
             self.heuristics_dict = heuristics_dict
 
         if 'class_dist' in heuristics_dict and heuristics_dict['class_dist'] is not None:
             self.class_dist = np.array(heuristics_dict['class_dist']).reshape((len(self.classes),))
+        for kind in ('empirical', 'mixture'):
+            v = heuristics_dict.get('proba_' + kind, None)
+            if v is not None:
+                self.proba_[kind] = np.array(v, dtype=float).reshape(
+                    (len(self.classes),))
 
         self.supp = heuristics_dict['supp'][self.class_index]
         self.cov = heuristics_dict['cov']
 
-        # self.conf = heuristics_dict['conf'][self.class_index]
         conf_mean = float(heuristics_dict['conf'][self.class_index])
         self.conf_mean = conf_mean
         if 'conf_lb' in heuristics_dict and heuristics_dict['conf_lb'] is not None:
@@ -584,6 +752,15 @@ class Rule:
 
         if self.cov > 0:
             self.n_samples = np.array(heuristics_dict['class_cov_count'])
+
+
+def _to_builtin(v):
+    """Convert numpy scalars and arrays to Python values for JSON."""
+    if isinstance(v, np.ndarray):
+        return v.tolist()
+    if isinstance(v, np.generic):
+        return v.item()
+    return v
 
 
 class Condition:

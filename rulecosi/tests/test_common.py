@@ -9,4 +9,4 @@ from rulecosi import RuleCOSIClassifier
     "estimator", [RuleCOSIClassifier()]
 )
 def test_all_estimators(estimator):
-    return check_estimator(estimator)
+    check_estimator(estimator)

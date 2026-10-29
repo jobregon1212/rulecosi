@@ -1,6 +1,12 @@
 import numpy as np
 from pathlib import Path
 
+import pytest
+
+# RuleLat needs the optional packages graphviz and concepts; skip otherwise.
+pytest.importorskip("graphviz")
+pytest.importorskip("concepts")
+
 from rulecosi.rulelat import build_rulelat, render_rulelat, save_rulelat, RuleLatConfig
 
 

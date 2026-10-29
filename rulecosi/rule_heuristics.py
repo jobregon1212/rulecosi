@@ -161,8 +161,6 @@ class RuleHeuristics:
             in the rule.
 
         """
-        # with this option, the heuristics are completely recomputed
-        # without any mask
         if recompute:
             for rule in ruleset:
                 heuristics_dict, _ = self.get_conditions_heuristics(
@@ -209,13 +207,12 @@ class RuleHeuristics:
         the ensemble according to the training set
 
         """
-        # empty sets for each condition coverage class
         cond_cov_dict = [{} for _ in range(self.n_classes + 1)]
+        # column-major copy: each condition reads one contiguous column
+        X = np.asfortranarray(self.X)
         for cond_id, cond in self.condition_map.items():
-            # compute bitarray for the covered records in X_ by condition cond
             cond_coverage_bitarray = self.bitarray_.get_array(
-                cond.satisfies_array(self.X))
-            # create the entries in the dictionary
+                cond.satisfies_array(X))
             for i in range(self.n_classes):
                 cond_cov_dict[i][cond_id] = cond_coverage_bitarray & \
                                             self.training_bit_sets[i]

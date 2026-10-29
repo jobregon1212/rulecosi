@@ -40,7 +40,7 @@ import numpy as np
 from tempfile import TemporaryDirectory
 from math import copysign
 
-from scipy.special import expit, logsumexp, softmax
+from scipy.special import expit, softmax
 from sklearn.ensemble import AdaBoostClassifier, RandomForestClassifier
 from sklearn.ensemble import BaggingClassifier, GradientBoostingClassifier
 from sklearn.tree import DecisionTreeClassifier
@@ -137,7 +137,7 @@ class BaseRuleExtractor(metaclass=ABCMeta):
         """
 
         if condition_map is None:
-            condition_map = dict()  # dictionary of conditions A
+            condition_map = dict()
 
         extracted_rules = self.recursive_extraction(tree_dict, tree_index,
                                                     class_index=class_index,
@@ -178,7 +178,6 @@ class BaseRuleExtractor(metaclass=ABCMeta):
         feature = tree_dict['feature']
         threshold = tree_dict['threshold']
 
-        # leaf node so a rule is created
         if children_left[node_index] == children_right[node_index]:
             weights = None
             logit_score = None
@@ -187,27 +186,20 @@ class BaseRuleExtractor(metaclass=ABCMeta):
                                             tree_index, class_index=class_index)
             rules.append(new_rule)
         else:
-            # create condition, add it to the condition_set and get conditions from left and right child
             att_name = None
             if self._column_names is not None:
                 att_name = self._column_names[feature[node_index]]
             condition_set_left = copy.copy(condition_set)
-            # condition_set_left = copy.copy(condition_set)
-            # determine operators
             op_left, op_right = self.get_split_operators()
 
-            # -0 problem solution
+            # avoid thresholds of -0.0 and of near-zero magnitude
             split_value = threshold[node_index]
             if abs(split_value) < self.eps:
                 split_value = copysign(self.eps, split_value)
-                # split_value=0
-                # print(split_value)
             new_condition_left = Condition(feature[node_index], op_left,
-                                           # threshold[node_index],
                                            split_value,
                                            att_name)
             condition_map[hash(new_condition_left)] = new_condition_left
-            # condition_set_left.add(hash(new_condition_left))
             condition_set_left.add(
                 (hash(new_condition_left), new_condition_left))
             left_rules = self.recursive_extraction(tree_dict, tree_index,
@@ -219,13 +211,10 @@ class BaseRuleExtractor(metaclass=ABCMeta):
             rules = rules + left_rules
 
             condition_set_right = copy.copy(condition_set)
-            # condition_set_right = copy.copy(condition_set)
             new_condition_right = Condition(feature[node_index], op_right,
-                                            # threshold[node_index],
-                                            split_value,
+                                             split_value,
                                             att_name)
             condition_map[hash(new_condition_right)] = new_condition_right
-            # condition_set_right.add(hash(new_condition_right))
             condition_set_right.add(
                 (hash(new_condition_right), new_condition_right))
             right_rules = self.recursive_extraction(tree_dict, tree_index,
@@ -245,8 +234,8 @@ class BaseRuleExtractor(metaclass=ABCMeta):
         :return: a tuple containing the left and right operator used for
         creating conditions
         """
-        op_left = operator.le  # Operator.LESS_OR_EQUAL_THAN
-        op_right = operator.gt  # Operator.GREATER_THAN
+        op_left = operator.le
+        op_right = operator.gt
         return op_left, op_right
 
 
@@ -317,7 +306,6 @@ class DecisionTreeRuleExtractor(BaseRuleExtractor):
             weight = None
         class_dist = (value[node_index] / value[node_index].sum()).reshape(
             (len(self.classes_),))
-        # predict y_class_index = np.argmax(class_dist).item()
         y_class_index = np.argmax(class_dist)
         y = np.array([self.classes_[y_class_index]])
 
@@ -408,7 +396,6 @@ class ClassifierRuleExtractor(BaseRuleExtractor):
             weight = None
         class_dist = (value[node_index] / value[node_index].sum()).reshape(
             (len(self.classes_),))
-        # predict y_class_index = np.argmax(class_dist).item()
         y_class_index = np.argmax(class_dist)
         y = np.array([self.classes_[y_class_index]])
 
@@ -444,6 +431,15 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
 
     """
 
+    def get_tree_dict(self, base_tree, n_nodes=0):
+        """ Tree arrays plus, for multiclass, the leaf reached by every
+        training record (used to compute the ensemble's mean predicted
+        distribution over each leaf's records)."""
+        d = super().get_tree_dict(base_tree, n_nodes)
+        if len(self.classes_) > 2 and hasattr(base_tree, 'apply'):
+            d['leaf_ids'] = base_tree.apply(np.asarray(self.X, dtype=np.float32))
+        return d
+
     def extract_rules(self):
         """ Main method for extracting the rules of tree ensembles
 
@@ -451,6 +447,9 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
         """
         rulesets = []
         global_condition_map = dict()
+        if len(self.classes_) > 2:
+            self._ens_proba_train = np.asarray(
+                self._ensemble.predict_proba(self.X), dtype=float)
         for tree_index, base_trees in enumerate(self._ensemble):
             original_ruleset = None
             for class_index, base_tree in enumerate(base_trees):
@@ -518,21 +517,21 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
             raw_to_proba = expit(logit_score)
             class_dist = get_class_dist(raw_to_proba)
         else:
-            # Multiclass analogue of the binary branch. The tree targets one
-            # class, so its leaf increment goes to that class's logit only.
-            z = np.asarray(init, dtype=float).ravel().copy()
+            # A class-k tree only changes the score of class k, so the
+            # rule's vector is the ensemble's mean prediction over the
+            # training records in the leaf.
+            leaf_ids = tree_dict.get('leaf_ids') if isinstance(tree_dict, dict) else None
+            in_leaf = None if leaf_ids is None else (leaf_ids == node_index)
+            if in_leaf is not None and in_leaf.any() \
+                    and getattr(self, '_ens_proba_train', None) is not None:
+                class_dist = self._ens_proba_train[in_leaf].mean(axis=0)
+            else:
+                z = np.asarray(init, dtype=float).ravel().copy()
+                if z.size != len(self.classes_):
+                    z = np.zeros(len(self.classes_), dtype=float)
+                z[class_index] += float(np.ravel(value[node_index])[0])
+                class_dist = softmax(z)
 
-            if z.size != len(self.classes_):
-                z = np.zeros(len(self.classes_), dtype=float)
-            z[class_index] += float(np.ravel(value[node_index])[0])
-            class_dist = softmax(z)
-
-                # class_dist[class_index] = expit(
-                #     logit_score)  # logsumexp(logit_score)  # softmax(raw_to_proba)
-            # class_dist = logit_score - logsumexp(logit_score)
-
-        # predict y_class_index = np.argmax(class_dist).item()
-        # y_class_index = np.argmax(class_dist).item()
         y_class_index = np.argmax(class_dist)
         y = np.array([self.classes_[y_class_index]])
         return Rule(frozenset(condition_set), class_dist=class_dist,
@@ -586,20 +585,11 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
         n_nodes = booster.trees_to_dataframe()[['Tree', 'Node']].groupby(
             'Tree').count().to_numpy()
         if len(self.classes_) > 2:
-            # ct_list = [(cid, tid)  # class tree pair list
-            #            for tid in [0, 1, 2]
-            #            for cid in self.classes_]
-            # for (t_idx, (xgb_t_dict, (cid, tid))) in enumerate(
-            #         zip(xgb_tree_dicts, ct_list)):
             t_idx = 0
             for tid in range(self._ensemble.n_estimators):
                 current_tree_rules = []
                 current_tree_condition_map = dict()
                 for cid, _ in enumerate(self.classes_):
-                    # booster_df = booster.trees_to_dataframe()
-                    # n_nodes = booster_df[booster_df['Tree'] == t_idx][
-                    #     ['Tree', 'Node']].groupby(
-                    #     'Tree').count().to_numpy().item()
                     original_ruleset = self.get_base_ruleset(
                         self.get_tree_dict(xgb_tree_dicts[t_idx],
                                            n_nodes[t_idx]),
@@ -625,8 +615,6 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
                 global_condition_map.update(original_ruleset.condition_map)
             return rulesets, global_condition_map
 
-    # def _get_class_dist(self, raw_to_proba):
-    #     return np.array([raw_to_proba.item(), 1 - raw_to_proba.item()])
 
     def get_tree_dict(self, base_tree, n_nodes=0):
         """ Create a dictionary with the information inside the base_tree
@@ -668,26 +656,11 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
         if 'children' in tree:
             tree_dict['children_left'][node_id] = tree['children'][0]['nodeid']
             tree_dict['children_right'][node_id] = tree['children'][1]['nodeid']
-            # tree_dict['feature'][node_id] = int(tree['split'][1:])
-            # if not str.isdigit(tree['split']):
-            # new change 2023/03/14 . setting feature names before
-            # dumping allows to ensure feature names are preserved from
-            # self.column_names
+            # feature names are set before dumping, so the split names the
+            # column
             tree_dict['feature'][node_id] = \
                 np.where(self._column_names == tree['split'])[
-                    0].item()  # 2021/23/06 change, the split directly
-
-            # tree_dict['feature'][node_id] = \
-            #     int(tree['split'].replace('f', ''))
-            # 2022/04/16 change obtain directly the feature index
-            # np.where(self._column_names == tree['split'])[
-            #     0].item()  # 2021/23/06 change, the split directly
-
-            # print('feature: ', tree['split'])
-            # print('node_id: ', tree_dict['feature'][node_id])
-            # else:
-            #     tree_dict['feature'][node_id] = int(
-            #         tree['split'])  # 2021/23/06 change, the split directly
+                    0].item()
             tree_dict['threshold'][node_id] = tree['split_condition']
             self._populate_tree_dict(tree['children'][0], tree_dict)
             self._populate_tree_dict(tree['children'][1], tree_dict)
@@ -700,19 +673,9 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
         :return: a tuple containing the left and right operator used for
         creating conditions
         """
-        op_left = operator.lt  # Operator.LESS_THAN
-        op_right = operator.ge  # Operator.GREATER_OR_EQUAL_THAN
+        op_left = operator.lt
+        op_right = operator.ge
         return op_left, op_right
-
-    # def _get_gbm_init(self):
-    #     """get the initial estimate of a GBM ensemble
-    #
-    #     :return: a double value of the initial estimate of the GBM ensemble
-    #     """
-    #     if self._ensemble.base_score is None:
-    #         return self.class_ratio
-    #     else:
-    #         return self._ensemble.base_score
 
     def _get_gbm_init(self):
         """Initial raw score of the ensemble, in the leaf values' own space.
@@ -798,8 +761,6 @@ class LGBMClassifierExtractor(GBMClassifierRuleExtractor):
                 global_condition_map.update(original_ruleset.condition_map)
             return rulesets, global_condition_map
 
-    # def _get_class_dist(self, raw_to_proba):
-    #     return np.array([raw_to_proba.item(), 1 - raw_to_proba.item()])
 
     def get_tree_dict(self, base_tree, n_nodes=0):
         """ Create a dictionary with the information inside the base_tree
@@ -852,13 +813,6 @@ class LGBMClassifierExtractor(GBMClassifierRuleExtractor):
             node_count = self._populate_tree_dict(tree['right_child'], r_id,
                                                   node_count, tree_dict)
             return node_count
-
-    # def _get_gbm_init(self):
-    #     """get the initial estimate of a GBM ensemble
-    #
-    #     :return: a double value of the initial estimate of the GBM ensemble
-    #     """
-    #     return self.class_ratio
 
     def _get_gbm_init(self):
         """Initial raw score of the ensemble, in the leaf values' own space.
@@ -957,8 +911,6 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
                 global_condition_map.update(original_ruleset.condition_map)
             return rulesets, global_condition_map
 
-    # def _get_class_dist(self, raw_to_proba):
-    #     return np.array([raw_to_proba.item(), 1 - raw_to_proba.item()])
 
     def get_tree_dict(self, base_tree, n_nodes=0):
         """ Create a dictionary with the information inside the base_tree
@@ -1021,13 +973,6 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
             node_count = self._populate_tree_dict(tree, r_id, node_count,
                                                   tree_level, tree_dict)
             return node_count
-
-    # def _get_gbm_init(self):
-    #     """get the initial estimate of a GBM ensemble
-    #
-    #     :return: a double value of the initial estimate of the GBM ensemble
-    #     """
-    #     return self.class_ratio
     def _get_gbm_init(self):
         """Initial raw score of the ensemble, in the leaf values' own space.
 

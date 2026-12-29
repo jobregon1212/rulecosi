@@ -351,32 +351,43 @@ class BaseRuleCOSI(BaseEstimator, metaclass=ABCMeta):
 
 
 class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
-    """ Tree ensemble Rule COmbiantion and SImplification algorithm for
-    classification
+    """ Tree ensemble Rule COmbination and SImplification algorithm for
+    classification.
 
-    RuleCOSI extract, combines and simplify rules from a variety of tree
-    ensembles and then constructs a single rule-based model that can be used
-    for classification [1]. The ensemble is simpler and have a similar
-    classification performance compared than that of the original ensemble.
-    Currently only accept binary classification (March 2021)
+    RuleCOSI extracts, combines and simplifies the rules of a tree ensemble
+    and constructs a single rule-based model, a decision list, that can be
+    used for classification. The decision list is much smaller than the
+    ensemble and has a similar classification performance. Binary and
+    multiclass problems are supported.
+
+    The class implements three methods. RuleCOSI+ [2]_
+    (``estimation_mode='exact'``) combines the rulesets of the trees one by
+    one and simplifies the result in each iteration, for bagging and boosting
+    ensembles. It replaces the original RuleCOSI [1]_, which was designed for
+    boosted trees and imbalanced classification. RCProb [3]_
+    (``estimation_mode='hybrid'``) is the probabilistic extension of
+    RuleCOSI+. It uses a Naive Bayes approximation in the search and attaches
+    a class probability vector to every rule. The fitted ruleset can be drawn
+    as a concept lattice with RuleLat [4]_ (:meth:`to_rulelat`).
 
     Parameters
     ----------
     base_ensemble: BaseEnsemble object, default = None
         A BaseEnsemble estimator object. The supported types are:
-       - :class:`sklearn.ensemble.RandomForestClassifier`
-       - :class:`sklearn.ensemble.BaggingClassifier`
-       - :class:`sklearn.ensemble.GradientBoostingClassifier`
-       - :class:`xgboost.XGBClassifier`
-       - :class:`catboost.CatBoostClassifier`
-       - :class:`lightgbm.LGBMClassifier`
 
-       If the estimator is already fitted, then the parameters n_estimators
-       and max_depth used for fitting the ensemble are used for the combination
-       process. If the estimator is not fitted, then the estimator will be
-       first fitted using the provided parameters in the RuleCOSI object.
-       Default value is None, which uses a
-       :class:`sklearn.ensemble.GradientBoostingClassifier` ensemble.
+        - :class:`sklearn.ensemble.RandomForestClassifier`
+        - :class:`sklearn.ensemble.BaggingClassifier`
+        - :class:`sklearn.ensemble.GradientBoostingClassifier`
+        - :class:`xgboost.XGBClassifier`
+        - :class:`catboost.CatBoostClassifier`
+        - :class:`lightgbm.LGBMClassifier`
+
+        If the estimator is already fitted, then the parameters n_estimators
+        and max_depth used for fitting the ensemble are used for the
+        combination process. If the estimator is not fitted, then the
+        estimator will be first fitted using the provided parameters in the
+        RuleCOSI object. Default value is None, which uses a
+        :class:`sklearn.ensemble.GradientBoostingClassifier` ensemble.
 
     n_estimators: int, default=5
         The number of estimators used for fitting the ensemble,
@@ -390,30 +401,30 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
     cov_threshold: float, default=0.0
         Coverage threshold of a rule to be considered for further combinations.
-        (beta in the paper)The greater the value the more rules are discarded.
+        (beta in [2]_). The greater the value the more rules are discarded.
         Default value is 0.0, which it only discards rules with null coverage.
 
     conf_threshold: float, default=0.5
         Confidence or rule accuracy threshold of a rule to be considered for
-        further combinations (alpha in the paper). The greater the value, the
+        further combinations (alpha in [2]_). The greater the value, the
         more rules are discarded. Rules with high confidence are accurate rules.
         Default value is 0.5, which represents rules with higher than random
         guessing accuracy.
 
-    c= float, 0.25
+    c: float, default=0.25
         Confidence level for estimating the upper bound of the statistical
         correction of the rule error. It is used for the generalization process.
 
-    percent_training= float, default=None
+    percent_training: float, default=None
         Percentage of the training used for the combination and simplification
-        process. If None, all the training data is usded. This is useful when
+        process. If None, all the training data is used. This is useful when
         the training data is too big because it helps to accelerate the
         simplification process. (experimental)
 
     early_stop: float, default=0
         This parameter allows the algorithm to stop if a certain amount of
         iterations have passed without improving the metric. The amount is
-        obtained from the truncated integer of n_estimators * ealry_stop.
+        obtained from the truncated integer of n_estimators * early_stop.
 
     metric: string, default='f1'
         Metric that is optimized in the combination process: 'f1' (macro
@@ -511,8 +522,9 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         training.
 
     verbose: int, default=0
-        Controls the output of the algorithm during the combination process. It
-         can have the following values:
+        Controls the output of the algorithm during the combination process.
+        It can have the following values:
+
         - 0 is silent
         - 1 output only the main stages of the algorithm
         - 2 output detailed information for each iteration
@@ -578,9 +590,18 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
     References
     ----------
-    .. [1] Obregon, J., Kim, A., & Jung, J. Y., "RuleCOSI: Combination and
-           simplification of production rules from boosted decision trees for
-           imbalanced classification", 2019.
+    .. [1] Obregon, J., Kim, A., & Jung, J.-Y. (2019). RuleCOSI: Combination
+           and simplification of production rules from boosted decision trees
+           for imbalanced classification. Expert Systems with Applications,
+           126, 64-82.
+    .. [2] Obregon, J., & Jung, J.-Y. (2023). RuleCOSI+: Rule extraction for
+           interpreting classification tree ensembles. Information Fusion,
+           89, 355-381.
+    .. [3] Obregon, J. (2026). RCProb: Probabilistic rule extraction from
+           classification tree ensembles. arXiv preprint arXiv:2604.25304.
+    .. [4] Obregon, J., & Jung, J.-Y. (2024). Rule-based visualization of
+           faulty process conditions in the die-casting manufacturing.
+           Journal of Intelligent Manufacturing, 35(2), 521-537.
 
     Examples
     --------
@@ -592,13 +613,13 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
     ...                            random_state=0, shuffle=False)
     >>> clf = RuleCOSIClassifier(base_ensemble=GradientBoostingClassifier(),
     ...                          n_estimators=100, random_state=0)
-    >>> clf.fit(X, y)
-    RuleCOSIClassifier(base_ensemble=GradientBoostingClassifier(),
-                       n_estimators=100, random_state=0)
+    >>> clf = clf.fit(X, y)
     >>> clf.predict([[0, 0, 0, 0]])
     array([1])
-    >>> clf.score(X, y)
-    0.966...
+    >>> clf.predict_proba([[0, 0, 0, 0]]).round(2)
+    array([[0.06, 0.94]])
+    >>> round(clf.score(X, y), 3)
+    0.948
 
     """
 
@@ -1588,6 +1609,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
             return simplified_ruleset, 'simp'
 
     def to_rulelat(self, class_of_interest=None, config=None):
+        """Return the RuleLat graph of the fitted ruleset (a Graphviz
+        graph). See :func:`rulecosi.build_rulelat` for the parameters."""
         check_is_fitted(self)
         from .rulelat import render_rulelat
         return render_rulelat(
@@ -1597,6 +1620,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
         )
 
     def save_rulelat(self, filepath, class_of_interest=None, config=None, cleanup=True, format=None):
+        """Write the RuleLat graph of the fitted ruleset to ``filepath`` and
+        return the path. See :func:`rulecosi.save_rulelat`."""
         check_is_fitted(self)
         from .rulelat import save_rulelat as _save_rulelat_file
         return _save_rulelat_file(
@@ -1610,6 +1635,8 @@ class RuleCOSIClassifier(ClassifierMixin, BaseRuleCOSI):
 
     def save_rulelat_many(self, filepath, formats=("png", "pdf", "svg"),
                           class_of_interest=None, config=None, cleanup=True):
+        """Write the RuleLat graph in several formats and return a
+        dictionary with the path of each format."""
         check_is_fitted(self)
         from .rulelat import save_rulelat as _save_rulelat_file
         output_paths = {}

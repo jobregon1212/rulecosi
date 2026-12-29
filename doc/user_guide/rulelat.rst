@@ -27,23 +27,65 @@ In the graph, the labels ``r`` are the rules, with their coverage, confidence,
 support and the number of training records of each class. The labels ``a`` are
 the conditions, and the numbers on the edges are numbers of training records.
 
-Options
--------
+Restricting the lattice to one class
+------------------------------------
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
+``class_of_interest`` restricts the lattice to the rules that predict one
+class. Without it, the lattice contains all the rules, which is large for long
+rulesets.
 
-   * - Option
-     - Effect
-   * - ``class_of_interest``
-     - Restricts the lattice to the rules that predict one class. Without it,
-       the lattice contains all the rules, which is large for long rulesets.
-   * - ``config``
-     - A ``RuleLatConfig`` object with the rendering options, such as the
-       colors, the font sizes, the output format, and
-       ``show_condition_ids``, which writes the conditions on the graph in
-       place of their labels.
+Customizing the graph
+---------------------
+
+The appearance of the graph is controlled by a :class:`rulecosi.RuleLatConfig`
+object, passed as ``config``. All its options have a default value, so only
+the ones to change are given. The API page of the class describes every
+option. The most common changes are the following.
+
+Hide the measures of the rules, change the color of the nodes and make the
+edges thicker:
+
+.. code-block:: python
+
+   from rulecosi import RuleLatConfig
+
+   config = RuleLatConfig(show_rule_metrics=False, node_fillcolor='#cfe2f3',
+                          edge_penwidth_max=10.0)
+   rc.save_rulelat('rulelat-config-example.png', class_of_interest=0,
+                   config=config)
+
+.. image:: ../_static/rulelat-config-example.png
+   :width: 420
+   :alt: RuleLat without the measures of the rules and with another node color
+
+Choose the output format, and give the counts of training records per class:
+
+.. code-block:: python
+
+   config = RuleLatConfig(format='svg', print_all_classes=True)
+
+Change the font sizes and the size of the nodes:
+
+.. code-block:: python
+
+   config = RuleLatConfig(rule_label_fontsize=14.0, metrics_fontsize=12.0,
+                          max_node_width=1.2, max_node_height=1.2)
+
+Write the conditions on the graph in place of their labels:
+
+.. code-block:: python
+
+   config = RuleLatConfig(show_condition_ids=False, condition_digits=1,
+                          condition_label_fontsize=10.0,
+                          stack_condition_labels=True)
+
+The full text of the conditions takes more space than the labels, and
+Graphviz can draw neighboring texts on top of each other. For this reason the
+labels ``a`` are the default, together with the table of conditions described
+next.
+
+The conditions behind the labels
+--------------------------------
 
 The conditions behind the labels are returned by ``build_rulelat``:
 

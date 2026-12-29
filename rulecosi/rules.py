@@ -201,19 +201,23 @@ class RuleSet:
     def compute_class_perf(self, X, y_true, metric='f1'):
         """ Compute the classification performance measures of this RuleSet
 
-        :param  X : array-like, shape (n_samples, n_features)
+        Parameters
+        ----------
+        X : array-like, shape (n_samples, n_features)
             The input samples.
-        :param y_true: array-like, shape (n_samples,)
-            The real target value
-        :param metric: string or func, default='f1'
-           Metric that is computed for this RuleSet. Other accepted measures
-           are:
-         - 'f1' for F-measure
-         - 'roc_auc' for AUC under the ROC curve
-         - 'accuracy' for Accuracy
-         - if func you can use the a function returned from create_metric
-         from skelarn
 
+        y_true : array-like, shape (n_samples,)
+            The real target value
+
+        metric : string or func, default='f1'
+            Metric that is computed for this RuleSet. The accepted measures
+            are:
+
+            - 'f1' for F-measure
+            - 'roc_auc' for AUC under the ROC curve
+            - 'accuracy' for Accuracy
+            - if func you can use a function returned from create_metric
+              from sklearn
         """
         if metric == 'roc_auc':
             y_score = self.predict_proba(X)
@@ -231,21 +235,26 @@ class RuleSet:
     def compute_class_perf_fast(self, y_pred, y_true,
                                 metric='f1'):
         """ Compute the classification performance measures of this RuleSet
-            faster, by having the predictions already computed
+        faster, by having the predictions already computed
 
-        :param y_pred: array_like, shape (n_samples
+        Parameters
+        ----------
+        y_pred : array-like, shape (n_samples,)
             Predictions of the ruleset
-        :param  X : array-like, shape (n_samples, n_features)
-            The input samples.
-        :param y_true: array-like, shape (n_samples,)
-            The real target value
-        :param metric: string, default='f1'
-           Metric that is computed for this RuleSet. Other accepted measures
-           are:
-         - 'f1' for F-measure
-         - 'roc_auc' for AUC under the ROC curve
-         - 'accuracy' for Accuracy
 
+        X : array-like, shape (n_samples, n_features)
+            The input samples.
+
+        y_true : array-like, shape (n_samples,)
+            The real target value
+
+        metric : string, default='f1'
+            Metric that is computed for this RuleSet. The accepted measures
+            are:
+
+            - 'f1' for F-measure
+            - 'roc_auc' for AUC under the ROC curve
+            - 'accuracy' for Accuracy
         """
 
         if metric == 'f1':
@@ -258,12 +267,14 @@ class RuleSet:
     def metric(self, metric='f1'):
         """ Return the metric value of this RuleSet
 
-        :param metric: string, default='f1'
-            Other accepted measures are:
-             - 'f1' for F-measure
-             - 'roc_auc' for AUC under the ROC curve
-             - 'accuracy' for Accuracy
+        Parameters
+        ----------
+        metric : string, default='f1'
+            The accepted measures are:
 
+            - 'f1' for F-measure
+            - 'roc_auc' for AUC under the ROC curve
+            - 'accuracy' for Accuracy
         """
         if metric == 'f1':
             return self.f1_score
@@ -277,11 +288,13 @@ class RuleSet:
     def compute_all_classification_performance(self, X, y_true):
         """ Compute all the classification performance measures of this RuleSet
 
-        :param  X : array-like, shape (n_samples, n_features)
+        Parameters
+        ----------
+        X : array-like, shape (n_samples, n_features)
             The input samples.
-        :param y_true: array-like, shape (n_samples,)
-            The real target value
 
+        y_true : array-like, shape (n_samples,)
+            The real target value
         """
         X = check_array(X)
         y_pred = self.predict(X)
@@ -412,22 +425,31 @@ class RuleSet:
         """ Print the rules in a string format. It can also return an object
         containing the rules and its heuristics
 
-        :param return_object: string, default=None
+        Parameters
+        ----------
+        return_object : string, default=None
             Indicates if the rules should be returned in an object. Possible
             values are:
+
             - 'string': it returns a string containing the rules in a readable
-               format
-            - 'dataframe': returns a :class:`pandas.DataFrame` object containing
-               the rules
+              format
+            - 'dataframe': returns a :class:`pandas.DataFrame` object
+              containing the rules
             - 'dict': returns a dictionary object containing the rules
 
-        :param heuristics_digits: number of decimal digits to be displayed in
-        the heuristics of the rules
+        heuristics_digits : int, default=4
+            Number of decimal digits to be displayed in the heuristics of the
+            rules
 
-        :param condition_digits: number of decimal digits to be displayed in the
-        conditions of the rules
+        condition_digits : int, default=3
+            Number of decimal digits to be displayed in the conditions of the
+            rules
 
-        :return: str or :class:`pandas.DataFrame`
+        Returns
+        -------
+        str, :class:`pandas.DataFrame` or dict
+            The rules in the requested object, or None when ``return_object``
+            is None and the rules are printed.
         """
 
         return_str = 'cov \tconf \tsupp \tsamples \t\trule\n'
@@ -620,21 +642,25 @@ class Rule:
     def predict(self, X, proba=False, proba_kind=None):
         """ Make predictions for the input values in X.
 
-        :param X: X : array-like, shape (n_samples, n_features)
+        Parameters
+        ----------
+        X : array-like, shape (n_samples, n_features)
             The input samples.
 
-        :param proba_kind: see :meth:`get_proba`; only used when proba=True.
+        proba : boolean, default=False
+            Determines if the predictions are the target values or target
+            probability values.
 
-        :param proba: boolean, default=False Determines if the predictions
-        are the target values or target probability values.
+        proba_kind : str, default=None
+            See :meth:`get_proba`; only used when proba=True.
 
-
-        :return: (y_pred, covered_mask): tuple containing:
-                 0 - array-like, shape (n_samples,) or  ndarray of shape
-                   (n_samples, n_classes)
-                 1 - array of booleans containing the mask of covered masks by
-                    this RuleSet
-
+        Returns
+        -------
+        (y_pred, covered_mask) : tuple
+            ``y_pred`` is an array of shape (n_samples,), or an ndarray of
+            shape (n_samples, n_classes) when proba=True. ``covered_mask`` is
+            an array of booleans with the mask of the records covered by this
+            rule.
         """
         mask = np.ones((X.shape[0]), dtype=bool)
 
@@ -655,11 +681,16 @@ class Rule:
     def get_condition(self, att_index):
         """ Returns the condition belonging to the att_index
 
-        :param att_index: int
+        Parameters
+        ----------
+        att_index : int
             The attribute index that wants to be retrieved.
 
-        :return: If the attribute exists, returns the attribute, otherwise
-        returns None
+        Returns
+        -------
+        Condition or None
+            If the attribute exists, returns the attribute, otherwise
+            returns None
         """
         for cond in self.A:
             if cond.get_attribute_index() == att_index:
@@ -840,10 +871,15 @@ class Condition:
         the index of the attribute of this condition and returns an array of
         bool
 
-        :param arr: array-like, shape (n_samples, n_features)
+        Parameters
+        ----------
+        arr : array-like, shape (n_samples, n_features)
             The input samples.
 
-        :return: array of booleans Array of booleans denoting if the
-        condition was satisfied on each of the elements of arr
+        Returns
+        -------
+        array of booleans
+            Array of booleans denoting if the condition was satisfied on each
+            of the elements of arr
         """
         return self.op(arr[:, self.att_index], self.value)

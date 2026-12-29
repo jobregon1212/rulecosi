@@ -1,8 +1,20 @@
 """RuleLat: concept-lattice visualization of a fitted RuleCOSI ruleset.
 
-Rules are objects and their conditions and classes are attributes of a
-formal context; the concept lattice of that context is drawn with Graphviz.
+RuleLat is based on formal concept analysis (FCA). The rules are the objects
+and their conditions and classes are the attributes of a formal context, and
+the concept lattice of that context is drawn with Graphviz. Each concept of
+the lattice groups the rules that share a set of conditions, so a condition
+used by several rules is drawn once, above the rules that contain it. The
+node of a rule is scaled by its coverage, and the width of an edge by the
+number of training records that it represents.
+
 Requires the optional packages ``graphviz`` and ``concepts``.
+
+RuleLat is described in:
+
+Obregon, J., & Jung, J.-Y. (2024). Rule-based visualization of faulty
+process conditions in the die-casting manufacturing. Journal of Intelligent
+Manufacturing, 35(2), 521-537.
 """
 
 from __future__ import annotations
@@ -35,14 +47,167 @@ except ImportError as exc:  # pragma: no cover
 class RuleLatConfig:
     """Rendering options of a RuleLat graph.
 
-    Graphviz does not place edge labels globally, so the label distances and
-    angles below are set by hand, with adaptive values computed from node
-    size and label length (``*_base``, ``*_node_factor``,
-    ``*_label_factor``, ``*_max``).
+    All the options have a default value, so only the ones to change are
+    given, for example ``RuleLatConfig(format='svg', show_condition_ids=False)``.
+    The object is passed as ``config`` to :func:`build_rulelat`,
+    :func:`save_rulelat` and the RuleLat methods of the classifier.
 
-    ``show_condition_ids`` shows conditions as a_1, a_2, ... (True) or as
-    their full text (False). ``print_all_classes`` uses per-class sample
-    counts (True) or total counts (False).
+    Graphviz does not place edge labels globally, so the label distances and
+    angles are set by hand, with adaptive values computed from node size and
+    label length (``*_base``, ``*_node_factor``, ``*_label_factor``,
+    ``*_max``). The default values of these options rarely need to change.
+
+    Attributes
+    ----------
+    graph_name : str, default="RuleLat"
+        Name of the Graphviz graph.
+
+    engine : str, default="dot"
+        Graphviz layout engine. "dot" gives a hierarchical layout and is the
+        recommended one.
+
+    format : str, default="png"
+        Output format of the saved file ("png", "pdf" or "svg").
+
+    show_rule_metrics : bool, default=True
+        Show the coverage, confidence, support and class distribution of
+        each rule.
+
+    show_edge_labels : bool, default=True
+        Show the number of training records on each edge.
+
+    show_condition_labels : bool, default=True
+        Show the labels of the conditions.
+
+    show_rule_labels : bool, default=True
+        Show the identifiers of the rules (r_i).
+
+    show_condition_ids : bool, default=True
+        With True, the conditions are shown as a_1, a_2, ... With False, they
+        are shown with their full text.
+
+    condition_digits : int, default=1
+        Number of decimals of the thresholds when the conditions are shown
+        with their full text.
+
+    stack_condition_labels : bool, default=False
+        Stack several conditions of the same node vertically.
+
+    print_all_classes : bool, default=False
+        With True, the counts of training records are given per class. With
+        False, the total counts are used.
+
+    node_shape : str, default="circle"
+        Graphviz shape of the nodes.
+
+    node_style : str, default="filled"
+        Graphviz style of the nodes.
+
+    node_fillcolor : str, default="#d9d9d9"
+        Fill color of the nodes.
+
+    class_node_fillcolor : str, default="#404040"
+        Fill color of the class nodes.
+
+    class_node_fontcolor : str, default="white"
+        Font color of the class nodes.
+
+    class_node_fontsize : str, default="13"
+        Font size inside the class nodes.
+
+    class_node_size : float, default=0.45
+        Size of the class nodes, which is fixed.
+
+    base_node_width, base_node_height : float, default=0.30
+        Size of the smallest node.
+
+    max_node_width, max_node_height : float, default=0.80
+        Size of the largest node. The size of the node of a rule grows with
+        the coverage of the rule.
+
+    edge_dir : str, default="none"
+        Direction of the edges. "none" draws them without arrowheads.
+
+    edge_color : str, default="#00000066"
+        Color of the edges (semi-transparent by default).
+
+    edge_penwidth_min, edge_penwidth_max : float, default=1.0 and 7.0
+        Smallest and largest thickness of an edge. The thickness grows with
+        the number of training records of the edge.
+
+    minlen : str, default="2"
+        Minimum length of an edge, which affects the spacing of the layout.
+
+    rule_label_fontsize : float, default=18.0
+        Font size of the rule identifiers (r_i).
+
+    condition_label_fontsize : float, default=18.0
+        Font size of the condition labels.
+
+    metrics_fontsize : float, default=10.0
+        Font size of the block with the coverage, confidence and support.
+
+    edge_fontsize : float, default=8.0
+        Font size of the numbers on the edges.
+
+    subscript_fontsize : float, default=10.0
+        Font size of the subscripts of a_i and r_i.
+
+    labeldistance : str, default="1.5"
+        Distance of the numbers on the edges.
+
+    rule_id_labeldistance : str, default="2.2"
+        Distance of the rule identifier from its node (static fallback).
+
+    rule_id_labelangle : str, default="270"
+        Direction of the rule identifier (270 places it below the node).
+
+    rule_id_labeldistance_base, rule_id_labeldistance_node_factor, \
+    rule_id_labeldistance_label_factor, rule_id_labeldistance_max : float
+        Adaptive distance of the rule identifier, computed from the size of
+        the node and the length of the label, up to the maximum.
+
+    rule_metrics_labeldistance : str, default="5.5"
+        Distance of the block with the coverage, confidence and support.
+
+    condition_labelangle : str, default="50"
+        Angle of the label of a single condition.
+
+    condition_multiline_labelangle : str, default="85"
+        Angle of the label of stacked conditions.
+
+    condition_labeldistance : str, default="1.3"
+        Distance of the condition labels (static fallback).
+
+    condition_labeldistance_base, condition_labeldistance_node_factor, \
+    condition_labeldistance_label_factor, condition_labeldistance_max : float
+        Adaptive distance of the condition labels, computed from the size of
+        the node and the length of the label, up to the maximum.
+
+    condition_single_labeldistance_base : float, default=1.0
+        Base distance of the label of a single condition, which is kept
+        closer to the node.
+
+    condition_single_on_rule_labeldistance_extra : float, default=1.4
+        Extra distance of a single condition attached to a rule node.
+
+    condition_single_on_rule_labelangle : str, default="90"
+        Angle of a single condition attached to a rule node (90 places it
+        above the node).
+
+    condition_multiline_on_rule_labeldistance_extra : float, default=0.0
+        Extra distance of stacked conditions attached to a rule node.
+
+    condition_multiline_on_rule_labelangle : str, default="90"
+        Angle of stacked conditions attached to a rule node.
+
+    Examples
+    --------
+    >>> from rulecosi import RuleLatConfig
+    >>> config = RuleLatConfig(format='svg', show_condition_ids=False,
+    ...                        condition_digits=2)
+    >>> config.format
+    'svg'
     """
 
     graph_name: str = "RuleLat"
@@ -412,9 +577,33 @@ def build_rulelat(
 ) -> RuleLatArtifacts:
     """Build the RuleLat graph of a fitted estimator.
 
-    ``class_of_interest`` restricts the lattice to the rules predicting that
-    class. Returns the Graphviz graph together with the rule and condition
-    maps and the formal context.
+    The rules are the objects and their conditions and classes are the
+    attributes of a formal context, and the concept lattice of that context
+    is drawn [1]_.
+
+    Parameters
+    ----------
+    estimator : RuleCOSIClassifier
+        A fitted classifier.
+
+    class_of_interest : object, default=None
+        Restricts the lattice to the rules predicting that class. With None,
+        the lattice contains all the rules.
+
+    config : RuleLatConfig, default=None
+        Rendering options. With None, the default options are used.
+
+    Returns
+    -------
+    RuleLatArtifacts
+        The Graphviz graph (``dot``) together with the rule and condition
+        maps and the formal context.
+
+    References
+    ----------
+    .. [1] Obregon, J., & Jung, J.-Y. (2024). Rule-based visualization of
+           faulty process conditions in the die-casting manufacturing.
+           Journal of Intelligent Manufacturing, 35(2), 521-537.
     """
     _validate_estimator(estimator)
     config = config or RuleLatConfig()

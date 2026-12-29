@@ -7,6 +7,9 @@ The format follows Keep a Changelog; versions follow Semantic Versioning.
 ### Added
 - Documentation site (user guide, example notebooks and API reference) in `doc/`, built with Sphinx and published on GitHub Pages by `.github/workflows/docs.yml`. The project-template pages and the Read the Docs configuration are removed.
 
+### Changed
+- Docstrings: the description and the references of `RuleCOSIClassifier` (RuleCOSI, RuleCOSI+, RCProb and RuleLat), the description of every option of `RuleLatConfig`, and the format of the docstrings in `rules.py`. No code changes.
+
 ## [0.1.0] - 2026-12-29
 
 RCProb, the probabilistic extension of RuleCOSI+. Includes every fix of 0.0.3.

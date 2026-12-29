@@ -2,7 +2,7 @@
 
 The format follows Keep a Changelog; versions follow Semantic Versioning.
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-29
 
 RCProb, the probabilistic extension of RuleCOSI+. Includes every fix of 0.0.3.
 
@@ -16,6 +16,11 @@ RCProb, the probabilistic extension of RuleCOSI+. Includes every fix of 0.0.3.
 - `search_stats_`: per-iteration counts of the combination search (pairs, bad- and good-set hits, candidates with an empty intersection, candidates rejected by the approximate merge filter, rejections by coverage, confidence or both, accepted combinations, duplicates), rules after combination, sequential covering and generalization, the metric of each step, the sizes of the good and bad sets, and wall and CPU time of each stage.
 - `RuleSet.to_json` / `RuleSet.from_json` (and `to_dict` / `from_dict`): a fitted ruleset is saved with exact thresholds and all probability vectors and reloaded with identical predictions, also in another process.
 - Test suite: estimator, invariance and determinism tests, search statistics, serialization, and reproduction tests against RuleCOSI+ (`tests/oracle/build_oracle.py`).
+- `examples/RuleCOSI RCProb example.ipynb`: usage example of RCProb next to RuleCOSI+.
+- `examples/RuleLat example.ipynb`: usage example of the RuleLat visualization.
+- README: usage snippets and citations for RuleCOSI+, RuleLat and RCProb.
+- GitHub Actions workflow that runs the test suite on every push (`.github/workflows/tests.yml`); the Travis, AppVeyor and CircleCI configurations are removed.
+- `experiments_rcprob/`: protocol, code, datasets and summarized results of the experiments of the RCProb paper.
 
 ### Changed
 - All rule probability vectors are floored at 1e-12 and renormalized.

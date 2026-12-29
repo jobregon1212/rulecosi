@@ -1,0 +1,48 @@
+Bootstrap: docker
+From: rocker/r-ver:4.5.1
+
+# RCProb experiments: Python (rulecosi 0.1.0, pinned in requirements-lock.txt)
+# and R (inTrees 1.4, sirus 0.3.3, RRF 1.9.4.1 from the sources in vendor/R).
+# rocker/r-ver fixes its CRAN repository to a dated snapshot, so the R
+# dependencies installed below always resolve to the same versions.
+
+%files
+    hpc/container/requirements-lock.txt /opt/rcprob/requirements-lock.txt
+    vendor /opt/rcprob/vendor
+
+%post
+    set -e
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends python3 python3-venv python3-dev \
+        build-essential libgmp-dev libmpfr-dev libmpc-dev
+    rm -rf /var/lib/apt/lists/*
+
+    python3 -m venv /opt/venv
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip
+    /opt/venv/bin/pip install --no-cache-dir -r /opt/rcprob/requirements-lock.txt
+    /opt/venv/bin/pip install --no-cache-dir --no-deps /opt/rcprob/vendor/rulecosi-0.1.0-py3-none-any.whl
+
+    # R dependencies from the image's dated CRAN snapshot, then the three
+    # packages from source
+    install2.r --error --skipinstalled --ncpus 4 jsonlite arules gbm xtable data.table xgboost \
+        Rcpp RcppEigen Matrix ROCR ggplot2 glmnet
+    R CMD INSTALL /opt/rcprob/vendor/R/RRF_1.9.4.1.tar.gz
+    R CMD INSTALL /opt/rcprob/vendor/R/inTrees_1.4.tar.gz
+    R CMD INSTALL /opt/rcprob/vendor/R/sirus_0.3.3.tar.gz
+
+    # mount point for the scratch file system of the cluster (edit for your site)
+    mkdir -p /scratch
+
+%environment
+    export PATH=/opt/venv/bin:$PATH
+    export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONHASHSEED=0
+
+%test
+    /opt/venv/bin/python -c "import rulecosi, sklearn, venn_abers, yaml; print('rulecosi', rulecosi.__version__)"
+    Rscript -e 'suppressPackageStartupMessages({library(inTrees); library(sirus); library(jsonlite)}); cat("inTrees", as.character(packageVersion("inTrees")), "sirus", as.character(packageVersion("sirus")), "\n")'
+
+%labels
+    rulecosi 0.1.0
+    inTrees 1.4
+    sirus 0.3.3

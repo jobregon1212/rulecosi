@@ -79,3 +79,10 @@ experiments/
 /data/
 /defragTrees/
 /cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# files written when the RuleLat example notebook is run
+examples/rulelat-example.pdf
+examples/rulelat-example.svg

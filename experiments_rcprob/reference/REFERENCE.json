@@ -1,0 +1,347 @@
+{
+ "code": {
+  "numpy": "2.4.0",
+  "python": "3.13.18",
+  "r": "R version 4.3.3 (2024-02-29) 1.4 0.3.3 1.9.4.1",
+  "repo": "b678ad818291",
+  "rulecosi": "0.1.0",
+  "rulecosi_src": "dfb59cf2c62d",
+  "sklearn": "1.6.1"
+ },
+ "jobs": {
+  "defrag/glass/GBM/r1f1": {
+   "outputs/defrag_full/predictions.csv.gz": "e4533721a3359050",
+   "outputs/defrag_full/result.json": "cb611c78afe55102",
+   "outputs/defrag_full/ruleset.json": "6be7d266f86fd775",
+   "outputs/defrag_two_thirds+temperature/predictions.csv.gz": "c19854d12abd4978",
+   "outputs/defrag_two_thirds+temperature/result.json": "be8f5f9bfd43beff",
+   "outputs/defrag_two_thirds/predictions.csv.gz": "59a8ecacc2e9df7a",
+   "outputs/defrag_two_thirds/result.json": "5f6c6fb617d3f3fe",
+   "outputs/defrag_two_thirds/ruleset.json": "cc8d2e00d70e5320",
+   "state": "05d7830e663f80a0"
+  },
+  "defrag/glass/RF/r1f1": {
+   "outputs/defrag_full/predictions.csv.gz": "4c20cb8cb688e942",
+   "outputs/defrag_full/result.json": "428ff395e2b84598",
+   "outputs/defrag_full/ruleset.json": "b5062062d9b2b5f9",
+   "outputs/defrag_two_thirds+temperature/predictions.csv.gz": "1ad1bb742dae62af",
+   "outputs/defrag_two_thirds+temperature/result.json": "c3c3c38d85782c19",
+   "outputs/defrag_two_thirds/predictions.csv.gz": "a984f6053a6c9b03",
+   "outputs/defrag_two_thirds/result.json": "aa7cf642d0d32fe5",
+   "outputs/defrag_two_thirds/ruleset.json": "bef701d4e55e9a08",
+   "state": "337d0cb1d33c21cd"
+  },
+  "defrag/wisconsin/GBM/r1f1": {
+   "outputs/defrag_full/predictions.csv.gz": "b83e09515d206622",
+   "outputs/defrag_full/result.json": "8e2a74334c1dcb99",
+   "outputs/defrag_full/ruleset.json": "cf50cf4dec7a6552",
+   "outputs/defrag_two_thirds+temperature/predictions.csv.gz": "bfb51a67a8dc2304",
+   "outputs/defrag_two_thirds+temperature/result.json": "0c5177c7962e427b",
+   "outputs/defrag_two_thirds/predictions.csv.gz": "1ef3c9983a0b1fcb",
+   "outputs/defrag_two_thirds/result.json": "5faff0eccf8bf48a",
+   "outputs/defrag_two_thirds/ruleset.json": "8720fbb39a4e7a3d",
+   "state": "27480cb5d7084f38"
+  },
+  "defrag/wisconsin/RF/r1f1": {
+   "outputs/defrag_full/predictions.csv.gz": "56709e214db9ab0c",
+   "outputs/defrag_full/result.json": "282fd2704c7634a2",
+   "outputs/defrag_full/ruleset.json": "f65695664899d536",
+   "outputs/defrag_two_thirds+temperature/predictions.csv.gz": "0d56f413dbf782c6",
+   "outputs/defrag_two_thirds+temperature/result.json": "3514b2f18e4ad7cd",
+   "outputs/defrag_two_thirds/predictions.csv.gz": "1772af165309e8b0",
+   "outputs/defrag_two_thirds/result.json": "d7f0719493e9ad1d",
+   "outputs/defrag_two_thirds/ruleset.json": "069748674ff889eb",
+   "state": "d87146b39236c66e"
+  },
+  "dt/glass/GBM/r1f1": {
+   "outputs/dt_full/predictions.csv.gz": "d6923e837cff0b67",
+   "outputs/dt_full/result.json": "df197da39c19153b",
+   "outputs/dt_full/ruleset.json": "1fb99370638699cc",
+   "outputs/dt_two_thirds+temperature/predictions.csv.gz": "a3d95d964c2d7fc0",
+   "outputs/dt_two_thirds+temperature/result.json": "c38ea1f3959bae6c",
+   "outputs/dt_two_thirds/predictions.csv.gz": "fdfe8e27fd675d2d",
+   "outputs/dt_two_thirds/result.json": "55ae02213f7a83ae",
+   "outputs/dt_two_thirds/ruleset.json": "e0db257577e14f06",
+   "state": "f3036fbcc427990a"
+  },
+  "dt/glass/RF/r1f1": {
+   "outputs/dt_full/predictions.csv.gz": "4fea3102324e0ecb",
+   "outputs/dt_full/result.json": "7c9273e64782bfe0",
+   "outputs/dt_full/ruleset.json": "b56f18e8a0227147",
+   "outputs/dt_two_thirds+temperature/predictions.csv.gz": "387c7ca1bc9d6041",
+   "outputs/dt_two_thirds+temperature/result.json": "1b52909b241ce812",
+   "outputs/dt_two_thirds/predictions.csv.gz": "a8132ba1acf4d5aa",
+   "outputs/dt_two_thirds/result.json": "f8144826feb59f08",
+   "outputs/dt_two_thirds/ruleset.json": "b8598ed9c4258768",
+   "state": "956d26f6ba6a8e52"
+  },
+  "dt/wisconsin/GBM/r1f1": {
+   "outputs/dt_full/predictions.csv.gz": "1772cf5eaad84450",
+   "outputs/dt_full/result.json": "dd5017bc80a62a31",
+   "outputs/dt_full/ruleset.json": "215d159df8a704d3",
+   "outputs/dt_two_thirds+temperature/predictions.csv.gz": "35b2700fe25984fd",
+   "outputs/dt_two_thirds+temperature/result.json": "21531e31c5a1abb2",
+   "outputs/dt_two_thirds/predictions.csv.gz": "3c0896df134b66e1",
+   "outputs/dt_two_thirds/result.json": "7de83bb44149c36c",
+   "outputs/dt_two_thirds/ruleset.json": "78930afdc00d2c1d",
+   "state": "3617453fbebeef4f"
+  },
+  "dt/wisconsin/RF/r1f1": {
+   "outputs/dt_full/predictions.csv.gz": "487325e6bcab33a5",
+   "outputs/dt_full/result.json": "a70a9161b9d3c81e",
+   "outputs/dt_full/ruleset.json": "c58c1b7e2d8c8ffe",
+   "outputs/dt_two_thirds+temperature/predictions.csv.gz": "df138a0d4fc92b76",
+   "outputs/dt_two_thirds+temperature/result.json": "f7a4ff06c74190e9",
+   "outputs/dt_two_thirds/predictions.csv.gz": "e73be0011c6992ef",
+   "outputs/dt_two_thirds/result.json": "5caa3edd819121d2",
+   "outputs/dt_two_thirds/ruleset.json": "2146e525f898c869",
+   "state": "347e5fca7dc570c7"
+  },
+  "ensemble_full/glass/GBM/r1f1": {
+   "state": "a36e94a57094263e"
+  },
+  "ensemble_full/glass/RF/r1f1": {
+   "state": "106ffff128b4f157"
+  },
+  "ensemble_full/wisconsin/GBM/r1f1": {
+   "state": "20db8d12c173f02b"
+  },
+  "ensemble_full/wisconsin/RF/r1f1": {
+   "state": "3edaf35fc0bd6ca5"
+  },
+  "ensemble_two_thirds/glass/GBM/r1f1": {
+   "state": "a07b8162eed24beb"
+  },
+  "ensemble_two_thirds/glass/RF/r1f1": {
+   "state": "21e520cbd253ff1b"
+  },
+  "ensemble_two_thirds/wisconsin/GBM/r1f1": {
+   "state": "071023d195c65269"
+  },
+  "ensemble_two_thirds/wisconsin/RF/r1f1": {
+   "state": "4aea7ea4516e410f"
+  },
+  "intrees/glass/GBM/r1f1": {
+   "outputs/intrees_full/predictions.csv.gz": "e2e787419c798e4f",
+   "outputs/intrees_full/result.json": "4717c356f1316f9d",
+   "outputs/intrees_full/ruleset.json": "7571020494e0846c",
+   "outputs/intrees_two_thirds+temperature/predictions.csv.gz": "cc104cae9b9bcf26",
+   "outputs/intrees_two_thirds+temperature/result.json": "bff662eace49be98",
+   "outputs/intrees_two_thirds/predictions.csv.gz": "8d672c4e202b108a",
+   "outputs/intrees_two_thirds/result.json": "95fb7ca4ff517a7b",
+   "outputs/intrees_two_thirds/ruleset.json": "ffe45961f032050d",
+   "state": "8d2737c11178069d"
+  },
+  "intrees/glass/RF/r1f1": {
+   "outputs/intrees_full/predictions.csv.gz": "023f5a3cb13d6bee",
+   "outputs/intrees_full/result.json": "2bfba9c1762bf4ab",
+   "outputs/intrees_full/ruleset.json": "97dbedf241a3fed8",
+   "outputs/intrees_two_thirds+temperature/predictions.csv.gz": "0c5437eeb3f13a5d",
+   "outputs/intrees_two_thirds+temperature/result.json": "c4d22ad19bdead35",
+   "outputs/intrees_two_thirds/predictions.csv.gz": "6c21deed4d02ac50",
+   "outputs/intrees_two_thirds/result.json": "75ffa9667b76b9aa",
+   "outputs/intrees_two_thirds/ruleset.json": "d5da1f68a74101c5",
+   "state": "2596f66668d71476"
+  },
+  "intrees/wisconsin/GBM/r1f1": {
+   "outputs/intrees_full/predictions.csv.gz": "c9e37287a888be70",
+   "outputs/intrees_full/result.json": "8111afa0a60dc0e0",
+   "outputs/intrees_full/ruleset.json": "498d5b938208dc64",
+   "outputs/intrees_two_thirds+temperature/predictions.csv.gz": "c8c05225179fd051",
+   "outputs/intrees_two_thirds+temperature/result.json": "f1ce639ec425bf0f",
+   "outputs/intrees_two_thirds/predictions.csv.gz": "31e113dfe4fe5aae",
+   "outputs/intrees_two_thirds/result.json": "0cfeb15caf892a54",
+   "outputs/intrees_two_thirds/ruleset.json": "3fe30d0c1ad1132d",
+   "state": "0bc0c5c4b2b15260"
+  },
+  "intrees/wisconsin/RF/r1f1": {
+   "outputs/intrees_full/predictions.csv.gz": "153a683be1b04b92",
+   "outputs/intrees_full/result.json": "d1e53a3a652df7b7",
+   "outputs/intrees_full/ruleset.json": "caffe758ecdf72cb",
+   "outputs/intrees_two_thirds+temperature/predictions.csv.gz": "3a7c86ac5425138e",
+   "outputs/intrees_two_thirds+temperature/result.json": "8aa44d3d95792589",
+   "outputs/intrees_two_thirds/predictions.csv.gz": "dde43ef397d33ce3",
+   "outputs/intrees_two_thirds/result.json": "7339b175cd0058da",
+   "outputs/intrees_two_thirds/ruleset.json": "a0319bbf53361a01",
+   "state": "fd06cc647cc5e03d"
+  },
+  "rc_cal/glass/GBM/r1f1": {
+   "outputs/exact+temperature/predictions.csv.gz": "f79991ac55c1dc48",
+   "outputs/exact+temperature/result.json": "09b98bdeb10a636c",
+   "outputs/exact+venn_abers/predictions.csv.gz": "36fdf3a2016fe850",
+   "outputs/exact+venn_abers/result.json": "98cfd534db0426b0",
+   "outputs/exact/predictions.csv.gz": "58ce163ebc119269",
+   "outputs/exact/result.json": "69eb42bd790512e4",
+   "outputs/exact/ruleset.json": "d23036e0aa83a0af",
+   "outputs/hybrid+temperature/predictions.csv.gz": "1e370f45dc732da9",
+   "outputs/hybrid+temperature/result.json": "2525cee08b886976",
+   "outputs/hybrid+venn_abers/predictions.csv.gz": "57208a5d0c301591",
+   "outputs/hybrid+venn_abers/result.json": "bdc864b18deaf158",
+   "outputs/hybrid/predictions.csv.gz": "89cada49ef8196f1",
+   "outputs/hybrid/result.json": "eca78476b203ad9c",
+   "outputs/hybrid/ruleset.json": "750776b9d6333e1d",
+   "state": "6c1ccef9f4b77005"
+  },
+  "rc_cal/glass/RF/r1f1": {
+   "outputs/exact+temperature/predictions.csv.gz": "51f2625dc4186dab",
+   "outputs/exact+temperature/result.json": "49ac85c159fb1016",
+   "outputs/exact+venn_abers/predictions.csv.gz": "e48294679b364143",
+   "outputs/exact+venn_abers/result.json": "c5097bb94e872e85",
+   "outputs/exact/predictions.csv.gz": "381daca9a1d692f6",
+   "outputs/exact/result.json": "df945de82c852f85",
+   "outputs/exact/ruleset.json": "7a916130a06ca31e",
+   "outputs/hybrid+temperature/predictions.csv.gz": "24cdea0a954b0e39",
+   "outputs/hybrid+temperature/result.json": "4245a580531bb490",
+   "outputs/hybrid+venn_abers/predictions.csv.gz": "0112cc81c45dd968",
+   "outputs/hybrid+venn_abers/result.json": "9f270ef468ce2368",
+   "outputs/hybrid/predictions.csv.gz": "96e8590f4f4eb09f",
+   "outputs/hybrid/result.json": "ccb6cacdbaca5365",
+   "outputs/hybrid/ruleset.json": "24b3f01fa5d84df3",
+   "state": "fd1d51054cabbaa4"
+  },
+  "rc_cal/wisconsin/GBM/r1f1": {
+   "outputs/exact+temperature/predictions.csv.gz": "06aa376a94b61cff",
+   "outputs/exact+temperature/result.json": "41ef2f0d11061e6d",
+   "outputs/exact+venn_abers/predictions.csv.gz": "642382a5fbde3593",
+   "outputs/exact+venn_abers/result.json": "f005dea14064dfdb",
+   "outputs/exact/predictions.csv.gz": "2e13a41b432ddcc4",
+   "outputs/exact/result.json": "a1126b16eb1ee3cb",
+   "outputs/exact/ruleset.json": "8cfbc5cbb7460c78",
+   "outputs/hybrid+temperature/predictions.csv.gz": "02b95119a65deefc",
+   "outputs/hybrid+temperature/result.json": "fb56ccf471c249de",
+   "outputs/hybrid+venn_abers/predictions.csv.gz": "63bc35f5d4fccce4",
+   "outputs/hybrid+venn_abers/result.json": "57de6e6cbc540079",
+   "outputs/hybrid/predictions.csv.gz": "8456994c82d1940a",
+   "outputs/hybrid/result.json": "5f3ea46ef42a017b",
+   "outputs/hybrid/ruleset.json": "8d784863fd6e3fb9",
+   "state": "6056977637546d62"
+  },
+  "rc_cal/wisconsin/RF/r1f1": {
+   "outputs/exact+temperature/predictions.csv.gz": "4e66973d867ee03a",
+   "outputs/exact+temperature/result.json": "4d00900414301ebf",
+   "outputs/exact+venn_abers/predictions.csv.gz": "c8ae770e59ab8120",
+   "outputs/exact+venn_abers/result.json": "06c49c0d92a27705",
+   "outputs/exact/predictions.csv.gz": "bd13a9add5cf73f4",
+   "outputs/exact/result.json": "271cdf894af4deaa",
+   "outputs/exact/ruleset.json": "183c95f6c24f1369",
+   "outputs/hybrid+temperature/predictions.csv.gz": "dccddcad100d0713",
+   "outputs/hybrid+temperature/result.json": "c27cfb3b9d27646d",
+   "outputs/hybrid+venn_abers/predictions.csv.gz": "dff13451f7fd08e8",
+   "outputs/hybrid+venn_abers/result.json": "97dbac3f9f94b5ef",
+   "outputs/hybrid/predictions.csv.gz": "dbd7bac300d4586f",
+   "outputs/hybrid/result.json": "2934bef67a443ab6",
+   "outputs/hybrid/ruleset.json": "8a40c1efa080a779",
+   "state": "6a93d538757595dd"
+  },
+  "rc_raw/glass/GBM/r1f1": {
+   "outputs/exact/predictions.csv.gz": "09e39a5872a6c387",
+   "outputs/exact/result.json": "1f822b05b6ec94a6",
+   "outputs/exact/ruleset.json": "9808c2d44061a319",
+   "outputs/gen_only/predictions.csv.gz": "37fe9a74295ea72e",
+   "outputs/gen_only/result.json": "6f524c766b12e9ab",
+   "outputs/gen_only/ruleset.json": "a96b31ed103ea31c",
+   "outputs/hybrid/predictions.csv.gz": "11796957a7a87782",
+   "outputs/hybrid/result.json": "7b5bb1bcca25770d",
+   "outputs/hybrid/ruleset.json": "7d220116e2c28652",
+   "outputs/merge_only/predictions.csv.gz": "09e39a5872a6c387",
+   "outputs/merge_only/result.json": "f07dc74d61e8b62e",
+   "outputs/merge_only/ruleset.json": "9808c2d44061a319",
+   "state": "d9c65a8f3b573972"
+  },
+  "rc_raw/glass/RF/r1f1": {
+   "outputs/exact/predictions.csv.gz": "5d4773ffb7695239",
+   "outputs/exact/result.json": "3082b383f069723e",
+   "outputs/exact/ruleset.json": "705d74f8b2dc30ce",
+   "outputs/gen_only/predictions.csv.gz": "6fd33fdbd3ca0698",
+   "outputs/gen_only/result.json": "f29c4b64b02fc286",
+   "outputs/gen_only/ruleset.json": "a04ac20b31396d56",
+   "outputs/hybrid/predictions.csv.gz": "0e01ae0de6e1813f",
+   "outputs/hybrid/result.json": "6059641ae32be535",
+   "outputs/hybrid/ruleset.json": "5281cad48282d9fa",
+   "outputs/merge_only/predictions.csv.gz": "4805196ca15a7bba",
+   "outputs/merge_only/result.json": "3050892bc3a4676f",
+   "outputs/merge_only/ruleset.json": "6e735cf4c3132f56",
+   "state": "0439fb48a6816424"
+  },
+  "rc_raw/wisconsin/GBM/r1f1": {
+   "outputs/exact/predictions.csv.gz": "6304ed9efd03e68a",
+   "outputs/exact/result.json": "41db553027ad27dc",
+   "outputs/exact/ruleset.json": "0c8b5a8106bcb169",
+   "outputs/gen_only/predictions.csv.gz": "e2913d87540becca",
+   "outputs/gen_only/result.json": "6bfb75d0989b3f18",
+   "outputs/gen_only/ruleset.json": "64afa8bbbe8a9d35",
+   "outputs/hybrid/predictions.csv.gz": "1747725e3d4da02e",
+   "outputs/hybrid/result.json": "ad044b3589b352bb",
+   "outputs/hybrid/ruleset.json": "09e1960ed91b6ca0",
+   "outputs/merge_only/predictions.csv.gz": "6a547ec7a4855e00",
+   "outputs/merge_only/result.json": "35ab0b4e3b0f7a2b",
+   "outputs/merge_only/ruleset.json": "5d0c9895be1b522d",
+   "state": "ef6570c67b7329b6"
+  },
+  "rc_raw/wisconsin/RF/r1f1": {
+   "outputs/exact/predictions.csv.gz": "a831bdee23beb13c",
+   "outputs/exact/result.json": "48ebc97269010e87",
+   "outputs/exact/ruleset.json": "00ada342b8de0855",
+   "outputs/gen_only/predictions.csv.gz": "6487d197325d8e42",
+   "outputs/gen_only/result.json": "af4e9b8c18769f8f",
+   "outputs/gen_only/ruleset.json": "1bd289d4d70ea910",
+   "outputs/hybrid/predictions.csv.gz": "e4e1fe7a3a776e00",
+   "outputs/hybrid/result.json": "0891e7617c1e9f25",
+   "outputs/hybrid/ruleset.json": "5b90fff3fa487ffd",
+   "outputs/merge_only/predictions.csv.gz": "feae132cd674b8b8",
+   "outputs/merge_only/result.json": "31f947ff72778f52",
+   "outputs/merge_only/ruleset.json": "24d3dacd3f564ae3",
+   "state": "ff7b72cdb5bd2ddb"
+  },
+  "sirus/wisconsin/own/r1f1": {
+   "outputs/sirus_full/predictions.csv.gz": "5008fb1321774fa1",
+   "outputs/sirus_full/result.json": "590021d1f2e6f610",
+   "outputs/sirus_full/ruleset.json": "6d210523629aac6d",
+   "state": "4d5ca56b842a6ef3"
+  },
+  "va_extractor/glass/GBM/r1f1": {
+   "outputs/va_extractor_two_thirds+venn_abers/predictions.csv.gz": "aceb8a3d5af308b7",
+   "outputs/va_extractor_two_thirds+venn_abers/result.json": "9c36385b357769ad",
+   "outputs/va_extractor_two_thirds/predictions.csv.gz": "34ed0f96f106af64",
+   "outputs/va_extractor_two_thirds/result.json": "f4c64572ca6ccd1b",
+   "outputs/va_extractor_two_thirds/ruleset.json": "6ccd8786f533d1c0",
+   "state": "953a3d4c49a5db96"
+  },
+  "va_extractor/glass/RF/r1f1": {
+   "outputs/va_extractor_two_thirds+venn_abers/predictions.csv.gz": "e23ff9c14a2c84f3",
+   "outputs/va_extractor_two_thirds+venn_abers/result.json": "e19f94ea6d3d35ce",
+   "outputs/va_extractor_two_thirds/predictions.csv.gz": "aee13a7042fe526c",
+   "outputs/va_extractor_two_thirds/result.json": "7af52d83d174efec",
+   "outputs/va_extractor_two_thirds/ruleset.json": "fe70c627733bda96",
+   "state": "61a47af70c806ddf"
+  },
+  "va_extractor/wisconsin/GBM/r1f1": {
+   "outputs/va_extractor_two_thirds+venn_abers/predictions.csv.gz": "b4943f9ab492007d",
+   "outputs/va_extractor_two_thirds+venn_abers/result.json": "3b75e26b36c168f0",
+   "outputs/va_extractor_two_thirds/predictions.csv.gz": "c3324a7d06b16374",
+   "outputs/va_extractor_two_thirds/result.json": "20c333296d09784c",
+   "outputs/va_extractor_two_thirds/ruleset.json": "be6c607865b840cb",
+   "state": "f8cb07a52c2d04c0"
+  },
+  "va_extractor/wisconsin/RF/r1f1": {
+   "outputs/va_extractor_two_thirds+venn_abers/predictions.csv.gz": "e1b79ebe9b9a2cb2",
+   "outputs/va_extractor_two_thirds+venn_abers/result.json": "35a87d76c242b541",
+   "outputs/va_extractor_two_thirds/predictions.csv.gz": "28be0c0c04ae3187",
+   "outputs/va_extractor_two_thirds/result.json": "3dea2e6e3f0cf93a",
+   "outputs/va_extractor_two_thirds/ruleset.json": "1f0c5cb189936fae",
+   "state": "afc2ca09f2e862d0"
+  }
+ },
+ "versions": {
+  "calibration": 1,
+  "data": 1,
+  "defrag": 1,
+  "dt": 1,
+  "ensemble": 1,
+  "intrees": 1,
+  "metrics": 1,
+  "rc": 1,
+  "sirus": 1,
+  "va_extractor": 1
+ }
+}

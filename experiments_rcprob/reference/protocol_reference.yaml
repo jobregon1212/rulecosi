@@ -1,0 +1,214 @@
+# Small fixed experiment for `python -m rcprob_exp reference`: same code paths as the
+# real protocol, few configurations and small ensembles. Do not change it without
+# saving a new reference.
+version: 1
+base_seed: 42
+datasets:
+- wisconsin
+- glass
+outer:
+  repeats: 1
+  folds: 5
+inner_folds: 3
+calibration_fraction: 0.3333333333333333
+n_configs: 3
+limits:
+  fit_seconds: 600
+  fit_memory_gb: 16
+  ensemble_fit_seconds: 7200
+  max_crash_attempts: 2
+  final_fit_seconds: 3600
+  final_fit_memory_gb: 32
+ensembles:
+  grid:
+    n_estimators:
+    - 10
+    - 20
+    max_depth:
+    - 2
+    - 3
+  kinds:
+  - RF
+  - GBM
+selection:
+  stage1: macro_f1
+  stage2: log_loss
+spaces:
+  rc:
+    conf_threshold:
+      dist: uniform
+      low: 0.5
+      high: 0.95
+    cov_threshold:
+      dist: loguniform
+      low: 0.0001
+      high: 0.05
+      zero_prob: 0.2
+    c:
+      dist: uniform
+      low: 0.05
+      high: 0.5
+    nb_alpha:
+      dist: loguniform
+      low: 0.1
+      high: 10.0
+  rc_stage2:
+    tau:
+      dist: loguniform
+      low: 0.5
+      high: 100.0
+      zero_prob: 0.2
+    mix_n0:
+      dist: loguniform
+      low: 5.0
+      high: 1000.0
+  dt:
+    max_depth:
+      dist: int_uniform
+      low: 2
+      high: 12
+      none_prob: 0.1
+    min_samples_leaf:
+      dist: int_loguniform
+      low: 1
+      high: 50
+    ccp_alpha:
+      dist: loguniform
+      low: 1.0e-05
+      high: 0.05
+      zero_prob: 0.3
+    criterion:
+      dist: choice
+      values:
+      - gini
+      - entropy
+  intrees:
+    max_decay:
+      dist: loguniform
+      low: 0.001
+      high: 0.1
+    type_decay:
+      dist: choice
+      values:
+      - 1
+      - 2
+    min_freq:
+      dist: loguniform
+      low: 0.001
+      high: 0.1
+    max_length:
+      dist: int_uniform
+      low: 2
+      high: 6
+  defrag:
+    kmax:
+      dist: int_loguniform
+      low: 2
+      high: 30
+    maxitr:
+      dist: int_uniform
+      low: 50
+      high: 200
+  sirus:
+    num_rule:
+      dist: int_uniform
+      low: 2
+      high: 30
+    q:
+      dist: choice
+      values:
+      - 5
+      - 10
+      - 20
+rc_arms:
+  exact:
+    merge_filter: exact
+    merge_score: exact
+    pessimistic: exact
+    seq_covering: exact
+  merge_only:
+    merge_filter: approx
+    merge_score: approx
+    pessimistic: exact
+    seq_covering: exact
+  gen_only:
+    merge_filter: exact
+    merge_score: exact
+    pessimistic: approx
+    seq_covering: exact
+  hybrid:
+    merge_filter: approx
+    merge_score: approx
+    pessimistic: approx
+    seq_covering: exact
+proba_kinds:
+- ensemble
+- empirical
+- mixture
+groups:
+  ensemble_full:
+    partition: full
+  ensemble_two_thirds:
+    partition: two_thirds
+  rc_raw:
+    partition: full
+    arms:
+    - exact
+    - merge_only
+    - gen_only
+    - hybrid
+    needs: ensemble_full
+  rc_cal:
+    partition: two_thirds
+    arms:
+    - exact
+    - hybrid
+    calibrators:
+    - temperature
+    - venn_abers
+    needs: ensemble_two_thirds
+  dt:
+    partitions:
+    - full
+    - two_thirds
+    calibrators:
+    - temperature
+    needs:
+    - ensemble_full
+    - ensemble_two_thirds
+  intrees:
+    method: intrees
+    partitions:
+    - full
+    - two_thirds
+    calibrators:
+    - temperature
+    needs:
+    - ensemble_full
+    - ensemble_two_thirds
+    primary_proba: fired
+  defrag:
+    method: defrag
+    partitions:
+    - full
+    - two_thirds
+    calibrators:
+    - temperature
+    needs:
+    - ensemble_full
+    - ensemble_two_thirds
+    primary_proba: fired
+  va_extractor:
+    method: va_tree
+    space: dt
+    partitions:
+    - two_thirds
+    calibrators:
+    - venn_abers
+    needs: ensemble_two_thirds
+  sirus:
+    partitions:
+    - full
+    binary_only: true
+    own_model: true
+    needs: ensemble_full

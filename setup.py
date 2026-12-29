@@ -16,7 +16,7 @@ with codecs.open('README.rst', encoding='utf-8-sig') as f:
     LONG_DESCRIPTION = f.read()
 MAINTAINER = 'J. Obregon'
 MAINTAINER_EMAIL = 'jobregon@seoultech.ac.kr'
-URL = 'http://josue-obregon.com/'
+URL = 'https://st-eislab.github.io/'
 LICENSE = 'MIT'
 DOWNLOAD_URL = 'https://github.com/jobregon1212/rulecosi'
 VERSION = __version__
@@ -24,7 +24,6 @@ INSTALL_REQUIRES = ['pandas', 'numpy', 'scipy', 'scikit-learn',
                     'bitarray', 'gmpy2']
 CLASSIFIERS = ['Intended Audience :: Science/Research',
                'Intended Audience :: Developers',
-               'License :: MIT',
                'Programming Language :: Python',
                'Topic :: Software Development',
                'Topic :: Scientific/Engineering',
@@ -32,8 +31,12 @@ CLASSIFIERS = ['Intended Audience :: Science/Research',
                'Operating System :: POSIX',
                'Operating System :: Unix',
                'Operating System :: MacOS',
-               'Programming Language :: Python :: 3.6',
-               'Programming Language :: Python :: 3.7']
+               'Programming Language :: Python :: 3',
+               'Programming Language :: Python :: 3.9',
+               'Programming Language :: Python :: 3.10',
+               'Programming Language :: Python :: 3.11',
+               'Programming Language :: Python :: 3.12',
+               'Programming Language :: Python :: 3.13']
 EXTRAS_REQUIRE = {
     'tests': [
         'pytest',
@@ -63,5 +66,6 @@ setup(name=DISTNAME,
       zip_safe=False,  # the package can run out of an .egg file
       classifiers=CLASSIFIERS,
       packages=find_packages(),
+      python_requires='>=3.9',
       install_requires=INSTALL_REQUIRES,
       extras_require=EXTRAS_REQUIRE)

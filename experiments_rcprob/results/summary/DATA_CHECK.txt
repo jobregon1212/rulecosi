@@ -1,0 +1,27 @@
+INFO:    gocryptfs not found, will not be able to use gocryptfs
+cryotherapy         90 x   6  classes 2
+divorce            170 x  54  classes 2
+heart              270 x  13  classes 2
+ionosphere         351 x  34  classes 2
+bands              365 x  19  classes 2
+credit             666 x  51  classes 2
+wisconsin          683 x   9  classes 2
+australian         690 x  14  classes 2
+pima               768 x   8  classes 2
+mammographic       830 x   5  classes 2
+biodeg            1055 x  41  classes 2
+banknote          1372 x   4  classes 2
+cardiotoc         2126 x  21  classes 2
+spambase          4601 x  57  classes 2
+pageblocks0       5472 x  10  classes 2
+occupancy         8143 x   5  classes 2
+maintenance      10000 x   8  classes 2
+htru2            17898 x   8  classes 2
+magic            19020 x  10  classes 2
+adult            45222 x  14  classes 2
+miniboone       129596 x  50  classes 2
+glass              214 x   9  classes 6
+new-thyroid        215 x   5  classes 3
+ecoli              327 x   7  classes 5
+vehicle            845 x  18  classes 4
+yeast             1479 x   8  classes 9

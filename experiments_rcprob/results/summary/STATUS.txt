@@ -1,0 +1,13 @@
+INFO:    gocryptfs not found, will not be able to use gocryptfs
+ensemble_full          done=780
+ensemble_two_thirds    done=780
+rc_raw                 done=780
+rc_cal                 done=780
+dt                     done=780
+intrees                done=780
+defrag                 done=780
+va_extractor           done=780
+sirus                  done=315
+failed fits (and fits run under overridden limits): defrag:memory=720, defrag:timeout=4588, intrees:memory=1089, intrees:timeout=1911, rc_cal:memory=5, rc_cal:timeout=1026, rc_raw:memory=101, rc_raw:timeout=1920
+settled fits: 1027831
+jobs to (re)submit: 0

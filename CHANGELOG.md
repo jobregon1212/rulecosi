@@ -2,6 +2,11 @@
 
 The format follows Keep a Changelog; versions follow Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+- Documentation site (user guide, example notebooks and API reference) in `doc/`, built with Sphinx and published on GitHub Pages by `.github/workflows/docs.yml`. The project-template pages and the Read the Docs configuration are removed.
+
 ## [0.1.0] - 2026-12-29
 
 RCProb, the probabilistic extension of RuleCOSI+. Includes every fix of 0.0.3.

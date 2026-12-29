@@ -1,34 +1,36 @@
-####################
-project-template API
-####################
-
-This is an example on how to document the API of your own project.
+API reference
+=============
 
 .. currentmodule:: rulecosi
 
-Estimator
-=========
+Classifier
+----------
 
 .. autosummary::
    :toctree: generated/
-   :template: class.rst
+   :nosignatures:
 
-   TemplateEstimator
+   RuleCOSIClassifier
 
-Transformer
-===========
-
-.. autosummary::
-   :toctree: generated/
-   :template: class.rst
-
-   TemplateTransformer
-
-Predictor
-=========
+Rules
+-----
 
 .. autosummary::
    :toctree: generated/
-   :template: class.rst
+   :nosignatures:
 
-    TemplateClassifier
+   RuleSet
+   Rule
+   Condition
+
+RuleLat
+-------
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   RuleLatConfig
+   build_rulelat
+   render_rulelat
+   save_rulelat

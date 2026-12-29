@@ -1,9 +1,11 @@
 .. -*- mode: rst -*-
 
-|Tests|_ |Release|_ |License| |Python| |arXiv|_
+|Tests|_ |Docs|_ |Release|_ |License| |Python| |arXiv|_
 
 .. |Tests| image:: https://github.com/jobregon1212/rulecosi/actions/workflows/tests.yml/badge.svg
 .. _Tests: https://github.com/jobregon1212/rulecosi/actions/workflows/tests.yml
+.. |Docs| image:: https://github.com/jobregon1212/rulecosi/actions/workflows/docs.yml/badge.svg
+.. _Docs: https://jobregon1212.github.io/rulecosi/
 .. |Release| image:: https://img.shields.io/github/v/tag/jobregon1212/rulecosi?sort=semver&label=release
 .. _Release: https://github.com/jobregon1212/rulecosi/tags
 .. |License| image:: https://img.shields.io/badge/license-MIT-green.svg
@@ -188,8 +190,9 @@ The supported optional packages are xgboost, lightgbm and catboost.
 Documentation
 -------------
 
-The parameters and methods are documented in the docstrings of the package, and the notebooks of the
-``examples`` folder show the usage of RuleCOSI+, RCProb and RuleLat.
+The documentation is available at https://jobregon1212.github.io/rulecosi/. It contains a user guide
+(how to read the rules, the rule probabilities of RCProb, the parameters, and RuleLat), the example
+notebooks, and the API reference.
 
 Development
 -----------

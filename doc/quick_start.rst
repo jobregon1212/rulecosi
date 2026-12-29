@@ -1,131 +1,69 @@
-#####################################
-Quick Start with the project-template
-#####################################
+Quick start
+===========
 
-This package serves as a skeleton package aiding at developing compatible
-scikit-learn contribution.
+The following example extracts a ruleset from a gradient boosting ensemble.
+It uses the Wisconsin breast cancer file of the ``examples`` folder of the
+repository, which has two classes, malignant (0) and benign (1).
 
-Creating your own scikit-learn contribution package
-===================================================
+.. code-block:: python
 
-1. Download and setup your repository
--------------------------------------
+   import pandas as pd
+   from sklearn.ensemble import GradientBoostingClassifier
+   from sklearn.model_selection import train_test_split
+   from rulecosi import RuleCOSIClassifier
 
-To create your package, you need to clone the ``project-template`` repository::
+   data = pd.read_csv('examples/data/wisconsin.csv')
+   X, y = data.drop(['Class'], axis=1), data['Class']
+   X_train, X_test, y_train, y_test = train_test_split(
+       X, y, test_size=0.10, random_state=1212)
 
-    $ git clone https://github.com/scikit-learn-contrib/project-template.git
+   rc = RuleCOSIClassifier(
+       base_ensemble=GradientBoostingClassifier(random_state=1212),
+       n_estimators=100, tree_max_depth=3,
+       conf_threshold=0.9, cov_threshold=0.0,
+       estimation_mode='hybrid',          # RCProb; 'exact' is RuleCOSI+
+       random_state=1212, column_names=X_train.columns)
+   rc.fit(X_train, y_train)
 
-Before to reinitialize your git repository, you need to make the following
-changes. Replace all occurrences of ``skltemplate`` and ``sklearn-template``
-with the name of you own contribution. You can find all the occurrences using
-the following command::
+The ensemble can be given already fitted. If it is not fitted, as in this
+example, RuleCOSIClassifier fits it first with ``n_estimators`` trees of depth
+``tree_max_depth`` and then extracts the rules.
 
-    $ git grep skltemplate
-    $ git grep sklearn-template
+The fitted object is a scikit-learn classifier:
 
-To remove the history of the template package, you need to remove the `.git`
-directory::
+.. code-block:: python
 
-    $ cd project-template
-    $ rm -rf .git
+   rc.predict(X_test)          # predicted classes
+   rc.predict_proba(X_test)    # class probabilities
+   rc.score(X_test, y_test)    # accuracy
 
-Then, you need to initialize your new git repository::
+The extracted rules are in the attribute ``simplified_ruleset_``:
 
-    $ git init
-    $ git add .
-    $ git commit -m 'Initial commit'
+.. code-block:: python
 
-Finally, you create an online repository on GitHub and push your code online::
+   rc.simplified_ruleset_.print_rules(heuristics_digits=4, condition_digits=1)
 
-    $ git remote add origin https://github.com/your_remote/your_contribution.git
-    $ git push origin master
+.. code-block:: text
 
-2. Develop your own scikit-learn estimators
--------------------------------------------
+   cov     conf    supp    samples   rule
+   0.5863  0.9972  0.5847  [1,359]   r_1: (BlandChromatin ≤ 3.5) ˄ (CellSize ≤ 2.5) ˄ (ClumpThickness ≤ 6.5) ˄ (NormalNucleoli ≤ 3.5) → [1]
+   0.2068  0.9685  0.2003  [123,4]   r_2: (CellShape > 3.5) ˄ (ClumpThickness > 5.5) → [0]
+   0.0765  0.9787  0.0749  [46,1]    r_3: (CellShape > 3.5) ˄ (CellSize > 4.5) → [0]
+   0.0391  1.0000  0.0391  [0,24]    r_4: (BareNuclei ≤ 2.5) ˄ (CellShape ≤ 3.5) ˄ (CellSize ≤ 4.5) ˄ (ClumpThickness ≤ 8.5) ˄ (NormalNucleoli ≤ 8.5) → [1]
+   0.0261  0.9375  0.0244  [15,1]    r_5: (BlandChromatin > 4.5) ˄ (CellShape > 2.5) → [0]
+   0.0163  1.0000  0.0163  [10,0]    r_6: (ClumpThickness > 9.0) → [0]
+   0.0049  1.0000  0.0049  [0,3]     r_7: (BlandChromatin ≤ 3.5) ˄ (CellShape ≤ 2.5) ˄ (CellSize ≤ 4.5) ˄ (NormalNucleoli ≤ 8.5) → [1]
+   0.0033  1.0000  0.0033  [2,0]     r_8: (CellSize > 4.5) ˄ (MarginalAdhesion > 1.5) → [0]
+   0.0016  1.0000  0.0016  [0,1]     r_9: (BareNuclei ≤ 5.5) ˄ (CellSize ≤ 1.5) ˄ (ClumpThickness ≤ 6.5) ˄ (NormalNucleoli ≤ 8.5) → [1]
+   0.0391  0.7083  0.0277  [17,7]    r_10: ( ) → [0]
 
-.. _check_estimator: http://scikit-learn.org/stable/modules/generated/sklearn.utils.estimator_checks.check_estimator.html#sklearn.utils.estimator_checks.check_estimator
-.. _`Contributor's Guide`: http://scikit-learn.org/stable/developers/
-.. _PEP8: https://www.python.org/dev/peps/pep-0008/
-.. _PEP257: https://www.python.org/dev/peps/pep-0257/
-.. _NumPyDoc: https://github.com/numpy/numpydoc
-.. _doctests: https://docs.python.org/3/library/doctest.html
+In this example, the 100 trees of the ensemble contain 791 rules, and the
+extracted decision list has 10. :doc:`user_guide/rules` explains how to read
+this output, and :doc:`user_guide/probabilities` explains the probabilities
+that the rules state.
 
-You can modify the source files as you want. However, your custom estimators
-need to pass the check_estimator_ test to be scikit-learn compatible. You can
-refer to the :ref:`User Guide <user_guide>` to help you create a compatible
-scikit-learn estimator.
+.. note::
 
-In any case, developers should endeavor to adhere to scikit-learn's
-`Contributor's Guide`_ which promotes the use of:
-
-* algorithm-specific unit tests, in addition to ``check_estimator``'s common
-  tests;
-* PEP8_-compliant code;
-* a clearly documented API using NumpyDoc_ and PEP257_-compliant docstrings;
-* references to relevant scientific literature in standard citation formats;
-* doctests_ to provide succinct usage examples;
-* standalone examples to illustrate the usage, model visualisation, and
-  benefits/benchmarks of particular algorithms;
-* efficient code when the need for optimization is supported by benchmarks.
-
-3. Edit the documentation
--------------------------
-
-.. _Sphinx: http://www.sphinx-doc.org/en/stable/
-
-The documentation is created using Sphinx_. In addition, the examples are
-created using ``sphinx-gallery``. Therefore, to generate locally the
-documentation, you are required to install the following packages::
-
-    $ pip install sphinx sphinx-gallery sphinx_rtd_theme matplotlib numpydoc pillow
-
-The documentation is made of:
-
-* a home page, ``doc/index.rst``;
-* an API documentation, ``doc/api.rst`` in which you should add all public
-  objects for which the docstring should be exposed publicly.
-* a User Guide documentation, ``doc/user_guide.rst``, containing the narrative
-  documentation of your package, to give as much intuition as possible to your
-  users.
-* examples which are created in the `examples/` folder. Each example
-  illustrates some usage of the package. the example file name should start by
-  `plot_*.py`.
-
-The documentation is built with the following commands::
-
-    $ cd doc
-    $ make html
-
-4. Setup the continuous integration
------------------------------------
-
-The project template already contains configuration files of the continuous
-integration system. Basically, the following systems are set:
-
-* Travis CI is used to test the package in Linux. You need to activate Travis
-  CI for your own repository. Refer to the Travis CI documentation.
-* AppVeyor is used to test the package in Windows. You need to activate
-  AppVeyor for your own repository. Refer to the AppVeyor documentation.
-* Circle CI is used to check if the documentation is generated properly. You
-  need to activate Circle CI for your own repository. Refer to the Circle CI
-  documentation.
-* ReadTheDocs is used to build and host the documentation. You need to activate
-  ReadTheDocs for your own repository. Refer to the ReadTheDocs documentation.
-* CodeCov for tracking the code coverage of the package. You need to activate
-  CodeCov for you own repository.
-* PEP8Speaks for automatically checking the PEP8 compliance of your project for
-  each Pull Request.
-
-Publish your package
-====================
-
-.. _PyPi: https://packaging.python.org/tutorials/packaging-projects/
-.. _conda-foge: https://conda-forge.org/
-
-You can make your package available through PyPi_ and conda-forge_. Refer to
-the associated documentation to be able to upload your packages such that
-it will be installable with ``pip`` and ``conda``. Once published, it will
-be possible to install your package with the following commands::
-
-    $ pip install your-scikit-learn-contribution
-    $ conda install -c conda-forge your-scikit-learn-contribution
+   The outputs of this documentation were obtained with scikit-learn 1.10.
+   The trees of the ensemble, and therefore the extracted rules, can differ
+   slightly with other versions of the installed libraries.

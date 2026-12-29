@@ -86,3 +86,9 @@ experiments/
 # files written when the RuleLat example notebook is run
 examples/rulelat-example.pdf
 examples/rulelat-example.svg
+
+# documentation build
+doc/_build/
+doc/generated/
+doc/examples/
+doc/_static/rulelat-example.png

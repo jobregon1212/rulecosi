@@ -1,52 +1,50 @@
-.. project-template documentation master file, created by
-   sphinx-quickstart on Mon Jan 18 14:44:12 2016.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+rulecosi
+========
 
-Welcome to rulecosi's documentation!
-============================================
+rulecosi is a Python package that extracts a small set of rules from a
+classification tree ensemble. The rules form a decision list that can be read,
+used to predict, and compared with the ensemble that it replaces. The package
+is compatible with scikit-learn and has three parts.
 
-This project is a reference implementation to anyone who wishes to develop
-scikit-learn compatible classes.
+* RuleCOSI+ combines and simplifies the trees of an ensemble into a single
+  decision list.
+* RCProb is the probabilistic extension of RuleCOSI+. It attaches a class
+  probability vector to every rule, so the rules state how certain a
+  prediction is.
+* RuleLat draws a ruleset as a concept lattice.
+
+The supported ensembles are the bagging, random forest and gradient boosting
+classifiers of scikit-learn, and the classifiers of XGBoost, LightGBM and
+CatBoost.
 
 .. toctree::
    :maxdepth: 2
-   :hidden:
-   :caption: Getting Started
+   :caption: Getting started
 
+   install
    quick_start
 
 .. toctree::
    :maxdepth: 2
-   :hidden:
-   :caption: Documentation
+   :caption: User guide
 
-   user_guide
-   api
+   user_guide/rules
+   user_guide/probabilities
+   user_guide/parameters
+   user_guide/rulelat
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Examples
+
+   examples/rulecosi_plus_example
+   examples/rcprob_example
+   examples/rulelat_example
 
 .. toctree::
    :maxdepth: 2
-   :hidden:
-   :caption: Tutorial - Examples
+   :caption: Reference
 
-   auto_examples/index
-
-`Getting started <quick_start.html>`_
--------------------------------------
-
-Information regarding this template and how to modify it for your own project.
-
-`User Guide <user_guide.html>`_
--------------------------------
-
-An example of narrative documentation.
-
-`API Documentation <api.html>`_
--------------------------------
-
-An example of API documentation.
-
-`Examples <auto_examples/index.html>`_
---------------------------------------
-
-A set of examples. It complements the `User Guide <user_guide.html>`_.
+   api
+   changelog
+   citing

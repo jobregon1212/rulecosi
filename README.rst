@@ -118,7 +118,7 @@ conditions and classes are the attributes. It needs the optional packages graphv
 
 Output, the lattice of the rules of class 0 (``r`` labels are rules, ``a`` labels are conditions):
 
-.. image:: examples/rulelat-example.png
+.. image:: https://raw.githubusercontent.com/jobregon1212/rulecosi/master/examples/rulelat-example.png
    :width: 600
    :alt: RuleLat of the rules of class 0
 
@@ -161,31 +161,33 @@ The dependency requirements used when developing the library are:
 Installation
 ~~~~~~~~~~~~
 
+From PyPI
+.........
+
+The package is installed with pip::
+
+  pip install rulecosi
+
+This installs the basic rulecosi package. It works with the following scikit-learn tree ensembles:
+BaggingClassifier, RandomForestClassifier and GradientBoostingClassifier.
+
+The support for other ensembles and for the RuleLat visualization is installed by adding the name of the option
+in square brackets. For example, for XGBoost support::
+
+  pip install "rulecosi[xgboost]"
+
+The supported optional packages are xgboost, lightgbm, catboost and rulelat. Several options can be given
+together, separated by commas, for example ``pip install "rulecosi[xgboost,rulelat]"``. RuleLat also needs the
+`Graphviz <https://graphviz.org/download/>`_ software.
+
 From source available on GitHub
 ...............................
 
-Right now it is just available from GitHub. You can clone it and run the setup.py file. Use the following
-commands to get a copy from Github and install all basic dependencies::
+The development version is installed from a copy of the repository::
 
   git clone https://github.com/jobregon1212/rulecosi.git
   cd rulecosi
   pip install .
-
-
-
-
-This installs the basic rulecosi package. It will only work with the following scikit-learn tree ensembles:
-BaggingClassifier, RandomForestClassifier and GradientBoostingClassifier.
-
-If you want to install the package with support to other ensembles, you have to add the required packages separated
-by commas inside square brackets when you install rulecosi. For example if you would like to have XGBoost support you
-have to run the following command::
-
-  git clone https://github.com/jobregon1212/rulecosi.git
-  cd rulecosi
-  pip install .[xgboost]
-
-The supported optional packages are xgboost, lightgbm and catboost.
 
 Documentation
 -------------

@@ -2,13 +2,20 @@
 
 The format follows Keep a Changelog; versions follow Semantic Versioning.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-30
+
+First release on PyPI (`pip install rulecosi`). No change in the algorithms: the rules and probabilities are the same as in 0.1.0.
 
 ### Added
 - Documentation site (user guide, example notebooks and API reference) in `doc/`, built with Sphinx and published on GitHub Pages by `.github/workflows/docs.yml`. The project-template pages and the Read the Docs configuration are removed.
 
+- Publication on PyPI from GitHub Actions when a GitHub release is published (`.github/workflows/publish.yml`).
+- The tests run on Python 3.9 to 3.13.
+
 ### Changed
 - Docstrings: the description and the references of `RuleCOSIClassifier` (RuleCOSI, RuleCOSI+, RCProb and RuleLat), the description of every option of `RuleLatConfig`, and the format of the docstrings in `rules.py`. No code changes.
+- Packaging: the README is declared as reStructuredText and its image has an absolute address, only the `rulecosi` package is collected, and the links to the documentation, the source and the changelog are part of the package metadata.
+- README and documentation: installation with pip.
 
 ## [0.1.0] - 2026-12-29
 

@@ -19,6 +19,11 @@ MAINTAINER_EMAIL = 'jobregon@seoultech.ac.kr'
 URL = 'https://st-eislab.github.io/'
 LICENSE = 'MIT'
 DOWNLOAD_URL = 'https://github.com/jobregon1212/rulecosi'
+PROJECT_URLS = {
+    'Documentation': 'https://jobregon1212.github.io/rulecosi/',
+    'Source': 'https://github.com/jobregon1212/rulecosi',
+    'Changelog': 'https://github.com/jobregon1212/rulecosi/blob/master/CHANGELOG.md',
+}
 VERSION = __version__
 INSTALL_REQUIRES = ['pandas', 'numpy', 'scipy', 'scikit-learn',
                     'bitarray', 'gmpy2']
@@ -43,10 +48,9 @@ EXTRAS_REQUIRE = {
         'pytest-cov'],
     'docs': [
         'sphinx',
-        'sphinx-gallery',
-        'sphinx_rtd_theme',
+        'furo',
         'numpydoc',
-        'matplotlib'
+        'myst-nb'
     ],
     'xgboost': ['xgboost'],
     'lightgbm': ['lightgbm'],
@@ -63,9 +67,11 @@ setup(name=DISTNAME,
       version=VERSION,
       download_url=DOWNLOAD_URL,
       long_description=LONG_DESCRIPTION,
+      long_description_content_type='text/x-rst',
+      project_urls=PROJECT_URLS,
       zip_safe=False,  # the package can run out of an .egg file
       classifiers=CLASSIFIERS,
-      packages=find_packages(),
+      packages=find_packages(include=['rulecosi', 'rulecosi.*']),
       python_requires='>=3.9',
       install_requires=INSTALL_REQUIRES,
       extras_require=EXTRAS_REQUIRE)

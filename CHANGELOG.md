@@ -2,6 +2,23 @@
 
 The format follows Keep a Changelog; versions follow Semantic Versioning.
 
+## [0.1.2] - 2026-12-30
+
+Fixes for the optional ensembles (XGBoost, LightGBM and CatBoost). The results with random forests, bagging and the gradient boosting of scikit-learn are unchanged, and so are the binary results with LightGBM and CatBoost.
+
+### Fixed
+- XGBoost: fitting failed unless the data were a pandas DataFrame. Arrays, DataFrames and lists of column names are accepted.
+- XGBoost: thresholds are compared in single precision, as XGBoost does, so a record whose value equals a threshold follows the same branch as in the tree.
+- CatBoost, multiclass: fitting failed, and the leaf values of a tree were read in the wrong order. The values of each class are read from `leaf_values[leaf * n_classes + class]`, and the dictionary of the model is no longer modified.
+- Multiclass XGBoost, LightGBM and CatBoost: the probability vector and the class of a rule taken from a tree are the ensemble's mean prediction over the training records of its leaf, as already done for the gradient boosting of scikit-learn in 0.0.3. Before, a leaf with a negative score received an arbitrary class.
+
+### Added
+- Tests of the optional ensembles (`rulecosi/tests/test_optional_ensembles.py`): the rules extracted from every tree reproduce the raw scores of the booster, for binary and multiclass problems. The tests workflow installs XGBoost, LightGBM and CatBoost.
+
+### Changed
+- The README is written in Markdown (`README.md` replaces `README.rst`), because PyPI currently shows reStructuredText descriptions as plain text.
+- Package metadata: author, keywords, the minimum versions of the required packages (numpy 1.22.3, scipy 1.8.0, scikit-learn 1.0.2, pandas 1.4.1, bitarray 2.5.1, with which the tests pass), and the new address of the laboratory page.
+
 ## [0.1.1] - 2026-12-30
 
 First release on PyPI (`pip install rulecosi`). No change in the algorithms: the rules and probabilities are the same as in 0.1.0.

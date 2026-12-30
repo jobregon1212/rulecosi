@@ -520,11 +520,10 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
             # A class-k tree only changes the score of class k, so the
             # rule's vector is the ensemble's mean prediction over the
             # training records in the leaf.
-            leaf_ids = tree_dict.get('leaf_ids') if isinstance(tree_dict, dict) else None
-            in_leaf = None if leaf_ids is None else (leaf_ids == node_index)
-            if in_leaf is not None and in_leaf.any() \
-                    and getattr(self, '_ens_proba_train', None) is not None:
-                class_dist = self._ens_proba_train[in_leaf].mean(axis=0)
+            in_leaf = self._records_in_leaf(tree_dict, node_index,
+                                            condition_set)
+            if in_leaf.any():
+                class_dist = self._ensemble_proba_train()[in_leaf].mean(axis=0)
             else:
                 z = np.asarray(init, dtype=float).ravel().copy()
                 if z.size != len(self.classes_):
@@ -548,6 +547,38 @@ class GBMClassifierRuleExtractor(BaseRuleExtractor):
         :return: a double value of the initial estimate of the GBM ensemble
         """
         return self._ensemble._raw_predict_init(self.X[0].reshape(1, -1))
+
+    def _ensemble_proba_train(self):
+        """ Class probabilities predicted by the ensemble for the training
+        records (multiclass only), computed once.
+
+        :return: array of shape (n_samples, n_classes)
+        """
+        if getattr(self, '_ens_proba_train', None) is None:
+            self._ens_proba_train = np.asarray(
+                self._ensemble.predict_proba(self.X), dtype=float)
+        return self._ens_proba_train
+
+    def _records_in_leaf(self, tree_dict, node_index, condition_set):
+        """ Training records that reach a leaf (multiclass only).
+
+        scikit-learn trees give the leaf of every record directly
+        ('leaf_ids'). For the other implementations, the records are the
+        ones that satisfy all the conditions of the rule of the leaf.
+
+        :return: array of booleans of shape (n_samples,)
+        """
+        leaf_ids = tree_dict.get('leaf_ids') \
+            if isinstance(tree_dict, dict) else None
+        if leaf_ids is not None:
+            return leaf_ids == node_index
+        if getattr(self, '_X_train_float', None) is None:
+            self._X_train_float = np.asarray(self.X, dtype=float)
+        in_leaf = np.ones(self._X_train_float.shape[0], dtype=bool)
+        for _, condition in condition_set:
+            in_leaf &= np.asarray(
+                condition.satisfies_array(self._X_train_float), dtype=bool)
+        return in_leaf
 
 
 class XGBClassifierExtractor(GBMClassifierRuleExtractor):
@@ -580,7 +611,14 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
         rulesets = []
         global_condition_map = dict()
         booster = self._ensemble.get_booster()
-        booster.feature_names = self._column_names.to_list()
+        # names given to the booster so that each split of the dump names
+        # its column; works for a pandas Index, a list, an array or None
+        if self._column_names is None:
+            self._dump_feature_names = [f'f{i}' for i in
+                                        range(np.shape(self.X)[1])]
+        else:
+            self._dump_feature_names = [str(c) for c in self._column_names]
+        booster.feature_names = self._dump_feature_names
         xgb_tree_dicts = booster.get_dump(dump_format='json')
         n_nodes = booster.trees_to_dataframe()[['Tree', 'Node']].groupby(
             'Tree').count().to_numpy()
@@ -659,9 +697,14 @@ class XGBClassifierExtractor(GBMClassifierRuleExtractor):
             # feature names are set before dumping, so the split names the
             # column
             tree_dict['feature'][node_id] = \
-                np.where(self._column_names == tree['split'])[
-                    0].item()
-            tree_dict['threshold'][node_id] = tree['split_condition']
+                self._dump_feature_names.index(tree['split'])
+            # XGBoost compares values and thresholds in single precision.
+            # The threshold of the rule is the middle point between the
+            # threshold of the tree and the single-precision number before
+            # it, so the rule sends every record to the same side as the tree.
+            thr = np.float32(tree['split_condition'])
+            prev = np.nextafter(thr, np.float32(-np.inf))
+            tree_dict['threshold'][node_id] = (float(prev) + float(thr)) / 2
             self._populate_tree_dict(tree['children'][0], tree_dict)
             self._populate_tree_dict(tree['children'][1], tree_dict)
 
@@ -880,12 +923,14 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
                 n_nodes = 2 ** (tree_depth + 1) - 1
                 for cid, _ in enumerate(self.classes_):
                     original_ruleset = self.get_base_ruleset(
-                        self.get_tree_dict(cat_tree_dict, n_nodes),
+                        self.get_tree_dict(cat_tree_dict, n_nodes,
+                                           class_index=cid),
                         class_index=cid, tree_index=tid)
                     # remove rules with logit_score = 0
                     original_ruleset.rules[:] = [rule for rule in
                                                  original_ruleset.rules
-                                                 if rule.logit_score != 0]
+                                                 if np.any(rule.logit_score
+                                                           != 0)]
                     current_tree_rules.extend(original_ruleset.rules)
                     current_tree_condition_map.update(
                         original_ruleset.condition_map)
@@ -912,13 +957,17 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
             return rulesets, global_condition_map
 
 
-    def get_tree_dict(self, base_tree, n_nodes=0):
+    def get_tree_dict(self, base_tree, n_nodes=0, class_index=None):
         """ Create a dictionary with the information inside the base_tree
 
         :param base_tree: :class: `sklearn.tree.Tree` object wich is an array
         representation of a tree
 
         :param n_nodes: number of nodes in the tree
+
+        :param class_index: for multiclass models, the class whose leaf
+        values are read. CatBoost stores the values of a tree as
+        leaf_values[leaf * n_classes + class].
 
 
         :return: a dictionary conatining the information of the base_tree
@@ -931,9 +980,13 @@ class CatBoostClassifierExtractor(GBMClassifierRuleExtractor):
                      'n_samples': np.full(n_nodes, fill_value=-1),
                      'n_nodes': n_nodes}
 
-        self._splits = base_tree['splits']
-        self._splits.reverse()
-        self._leaf_nodes = base_tree['leaf_values']
+        # copies, so that the dictionary of the model is not modified and a
+        # tree can be read once per class
+        self._splits = list(reversed(base_tree['splits']))
+        leaf_values = list(base_tree['leaf_values'])
+        if class_index is not None and len(self.classes_) > 2:
+            leaf_values = leaf_values[class_index::len(self.classes_)]
+        self._leaf_nodes = leaf_values
         self._populate_tree_dict(base_tree, 0, 0, 0, tree_dict)
         return tree_dict
 

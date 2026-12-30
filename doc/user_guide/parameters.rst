@@ -87,6 +87,21 @@ of the ruleset, and they are the first ones to tune.
      - Measure that the combination tries to improve: ``'f1'`` (macro
        F-measure) or ``'accuracy'``.
 
+Multiclass problems with CatBoost
+---------------------------------
+
+For multiclass problems, the gradient boosting of scikit-learn, XGBoost and
+LightGBM build one tree per class in every iteration, whereas CatBoost builds a
+single tree that is shared by all the classes. The leaves of a shared tree
+mix the classes more, so fewer of its rules reach a confidence of 0.5, the
+default ``conf_threshold``, and the rules of some classes can be discarded.
+
+With CatBoost on a multiclass problem, a lower ``conf_threshold`` is
+recommended. In a 5-fold cross-validation on five multiclass datasets (30
+trees of depth 3, RCProb), the macro-F1 of the rules was 0.55 with the
+default threshold and 0.63 with a threshold of 0.3, which is the level
+obtained with XGBoost.
+
 The order of the rules
 ----------------------
 

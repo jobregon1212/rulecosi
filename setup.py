@@ -12,11 +12,12 @@ with open(ver_file) as f:
 DISTNAME = 'rulecosi'
 DESCRIPTION = 'A machine learning algorithm to combine and simplify rules ' \
               'from classification tree ensembles. '
-with codecs.open('README.rst', encoding='utf-8-sig') as f:
+with codecs.open('README.md', encoding='utf-8-sig') as f:
     LONG_DESCRIPTION = f.read()
-MAINTAINER = 'J. Obregon'
+AUTHOR = 'Josue Obregon'
+MAINTAINER = 'Josue Obregon'
 MAINTAINER_EMAIL = 'jobregon@seoultech.ac.kr'
-URL = 'https://st-eislab.github.io/'
+URL = 'https://eis.seoultech.ac.kr/'
 LICENSE = 'MIT'
 DOWNLOAD_URL = 'https://github.com/jobregon1212/rulecosi'
 PROJECT_URLS = {
@@ -25,8 +26,11 @@ PROJECT_URLS = {
     'Changelog': 'https://github.com/jobregon1212/rulecosi/blob/master/CHANGELOG.md',
 }
 VERSION = __version__
-INSTALL_REQUIRES = ['pandas', 'numpy', 'scipy', 'scikit-learn',
-                    'bitarray']
+INSTALL_REQUIRES = ['numpy>=1.22.3', 'scipy>=1.8.0', 'scikit-learn>=1.0.2',
+                    'pandas>=1.4.1', 'bitarray>=2.5.1']
+KEYWORDS = ['rule extraction', 'tree ensembles', 'interpretable machine learning',
+            'explainable artificial intelligence', 'decision rules',
+            'random forest', 'gradient boosting', 'probability calibration']
 CLASSIFIERS = ['Intended Audience :: Science/Research',
                'Intended Audience :: Developers',
                'Programming Language :: Python',
@@ -58,6 +62,8 @@ EXTRAS_REQUIRE = {
 }
 
 setup(name=DISTNAME,
+      author=AUTHOR,
+      author_email=MAINTAINER_EMAIL,
       maintainer=MAINTAINER,
       maintainer_email=MAINTAINER_EMAIL,
       description=DESCRIPTION,
@@ -66,7 +72,8 @@ setup(name=DISTNAME,
       version=VERSION,
       download_url=DOWNLOAD_URL,
       long_description=LONG_DESCRIPTION,
-      long_description_content_type='text/x-rst',
+      long_description_content_type='text/markdown',
+      keywords=KEYWORDS,
       project_urls=PROJECT_URLS,
       zip_safe=False,  # the package can run out of an .egg file
       classifiers=CLASSIFIERS,

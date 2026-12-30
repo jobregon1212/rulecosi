@@ -1,12 +1,12 @@
 Installation
 ============
 
-rulecosi requires Python 3.9 or later. It is installed with pip::
+rulecosi requires Python 3.10 or later. It is installed with pip::
 
   pip install rulecosi
 
 This installs the package with its required dependencies (numpy, scipy,
-pandas, scikit-learn, bitarray and gmpy2), and it works with the bagging,
+pandas, scikit-learn and bitarray), and it works with the bagging,
 random forest and gradient boosting classifiers of scikit-learn.
 
 Optional packages

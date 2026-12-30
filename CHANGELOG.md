@@ -10,10 +10,12 @@ First release on PyPI (`pip install rulecosi`). No change in the algorithms: the
 - Documentation site (user guide, example notebooks and API reference) in `doc/`, built with Sphinx and published on GitHub Pages by `.github/workflows/docs.yml`. The project-template pages and the Read the Docs configuration are removed.
 
 - Publication on PyPI from GitHub Actions when a GitHub release is published (`.github/workflows/publish.yml`).
-- The tests run on Python 3.9 to 3.13.
+- The tests run on Python 3.10 to 3.13.
 
 ### Changed
 - Docstrings: the description and the references of `RuleCOSIClassifier` (RuleCOSI, RuleCOSI+, RCProb and RuleLat), the description of every option of `RuleLatConfig`, and the format of the docstrings in `rules.py`. No code changes.
+- Python 3.10 or later is required. Python 3.9, which reached its end of life, is no longer supported.
+- The dependency on gmpy2 is removed. It was only used to count bits on Python 3.9; `int.bit_count` is used on every supported version.
 - Packaging: the README is declared as reStructuredText and its image has an absolute address, only the `rulecosi` package is collected, and the links to the documentation, the source and the changelog are part of the package metadata.
 - README and documentation: installation with pip.
 

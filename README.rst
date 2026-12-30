@@ -9,7 +9,7 @@
 .. |Release| image:: https://img.shields.io/github/v/tag/jobregon1212/rulecosi?sort=semver&label=release
 .. _Release: https://github.com/jobregon1212/rulecosi/tags
 .. |License| image:: https://img.shields.io/badge/license-MIT-green.svg
-.. |Python| image:: https://img.shields.io/badge/python-3.9%2B-blue.svg
+.. |Python| image:: https://img.shields.io/badge/python-3.10%2B-blue.svg
 .. |arXiv| image:: https://img.shields.io/badge/arXiv-2604.25304-b31b1b.svg
 .. _arXiv: https://arxiv.org/abs/2604.25304
 
@@ -145,13 +145,12 @@ Installation
 Dependencies
 ~~~~~~~~~~~~
 
-rulecosi is tested to work under Python 3.9+.
+rulecosi requires Python 3.10 or later.
 The dependency requirements used when developing the library are:
 
 * numpy>=1.22.3
 * scipy>=1.8.0
 * scikit-learn>=1.0.2
-* gmpy2>=2.1.2
 * pandas>=1.4.1
 * bitarray>=2.5.1
 * xgboost>=1.5.2 (optional)

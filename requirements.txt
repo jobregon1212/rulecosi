@@ -1,7 +1,6 @@
 numpy>=1.22.3
 scipy>=1.8.0
 scikit-learn>=1.0.2
-gmpy2>=2.1.2
 xgboost>=1.5.2
 lightgbm>=3.3.2
 catboost>=1.0.4

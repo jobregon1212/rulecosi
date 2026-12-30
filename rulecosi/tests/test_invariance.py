@@ -144,15 +144,14 @@ def test_simplify_regression_0_0_2_noop(simplifier):
     assert len(out) == 1 and next(iter(out))[1].value == 7.5
 
 
-def test_count_ones_matches_gmpy2():
-    from gmpy2 import popcount
+def test_count_ones():
     from rulecosi.bitarray_backend import _count_ones
     rng = np.random.RandomState(0)
     for n in (1, 63, 64, 65, 1000, 20000):
         for _ in range(5):
             bits = rng.rand(n) < rng.rand()
             x = int.from_bytes(np.packbits(bits).tobytes(), 'big')
-            assert _count_ones(x) == popcount(x) == int(bits.sum())
+            assert _count_ones(x) == bin(x).count('1') == int(bits.sum())
 
 
 def test_sort_key_follows_antecedent_changes():

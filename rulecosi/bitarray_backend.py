@@ -1,10 +1,9 @@
 from abc import ABCMeta
 from abc import abstractmethod
 import numpy as np
-from gmpy2 import popcount
 
-# int.bit_count (Python >= 3.10) avoids the conversion to an mpz
-_count_ones = int.bit_count if hasattr(int, 'bit_count') else popcount
+# number of bits set in an int (Python >= 3.10)
+_count_ones = int.bit_count
 from sys import byteorder
 
 from bitarray import bitarray
